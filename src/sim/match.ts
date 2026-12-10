@@ -64,6 +64,7 @@ export function resetForKickoff(w: World, kickoffTeam: TeamId): void {
   w.ball.lastTouchTeam = -1;
   w.ball.prevTouchTeam = -1;
   w.ball.lastKick = 'none';
+  w.ball.kicker = -1;
   const n = w.config.teamSize;
   for (const team of [0, 1] as TeamId[]) {
     const spots = formation(n, team === kickoffTeam, a.halfW, a.halfL, a.centerR);

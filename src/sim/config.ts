@@ -63,6 +63,8 @@ export const CONTROL = {
   /** Distance of the control point in front of the body. */
   controlOffset: 0.42,
   reach: 0.78,
+  /** Radius around the body center within which a soft ball is cushioned and controlled. */
+  bodyReach: 0.64,
   stanceReachBonus: 0.22,
   maxHeight: 0.8,
   /** Relative speed above which the ball deflects instead of being controlled. */
@@ -101,7 +103,7 @@ export const SHOT = {
 
 export const PASS = {
   chargeTime: 0.6,
-  arriveSpeed: 6.5,
+  arriveSpeed: 7.5,
   minSpeed: 7,
   maxSpeed: 27,
   drivenBonus: 9,

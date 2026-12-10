@@ -21,6 +21,7 @@ export function createBall(): BallState {
     prevTouch: -1,
     prevTouchTeam: -1,
     lastKick: 'none',
+    kicker: -1,
     lastKickTime: -10,
     shotBy: -1,
     shotOnTarget: false,

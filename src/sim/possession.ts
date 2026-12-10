@@ -20,6 +20,7 @@ export function registerTouch(w: World, p: PlayerState, kind: KickKind | 'none')
   }
   if (kind !== 'none') {
     b.lastKick = kind;
+    b.kicker = p.id;
     b.lastKickTime = w.time;
   }
   if (b.shotBy !== -1 && b.shotBy !== p.id) {
@@ -38,13 +39,14 @@ const isPassKind = (k: string): boolean => k === 'pass' || k === 'lob' || k === 
 
 export function gainPossession(w: World, p: PlayerState): void {
   const b = w.ball;
-  // Pass completion / interception bookkeeping before the touch is registered.
-  if (b.lastTouch >= 0 && b.lastTouch !== p.id && isPassKind(b.lastKick) && w.time - b.lastKickTime < 6) {
-    const passer = w.players[b.lastTouch];
+  // Pass completion / interception bookkeeping (incidental body touches don't count).
+  if (b.kicker >= 0 && b.kicker !== p.id && isPassKind(b.lastKick) && w.time - b.lastKickTime < 6) {
+    const passer = w.players[b.kicker];
     if (passer) {
       if (passer.team === p.team) passer.stats.passesCompleted++;
       else p.stats.interceptions++;
     }
+    b.lastKick = 'none';
   }
   b.owner = p.id;
   b.ownerT = 0;
@@ -150,15 +152,21 @@ export function updateControl(w: World, dt: number): void {
     const dz = b.pos.z - cz;
     const dxz = Math.sqrt(dx * dx + dz * dz);
     const reach = CONTROL.reach + (p.stance ? CONTROL.stanceReachBonus : 0);
-    if (dxz > reach || b.pos.y - p.pos.y > CONTROL.maxHeight) continue;
+    if (b.pos.y - p.pos.y > CONTROL.maxHeight) continue;
+    // A soft ball touching any part of the body can be cushioned, not just at the feet.
+    const bx = b.pos.x - p.pos.x;
+    const bz = b.pos.z - p.pos.z;
+    const body = Math.sqrt(bx * bx + bz * bz);
+    if (dxz > reach && body > CONTROL.bodyReach) continue;
     const rvx = b.vel.x - p.vel.x;
     const rvy = b.vel.y - p.vel.y;
     const rvz = b.vel.z - p.vel.z;
     const rel = Math.sqrt(rvx * rvx + rvy * rvy + rvz * rvz);
     const lim = p.stance ? CONTROL.stanceMaxRelSpeed : p.isGK ? CONTROL.gkMaxRelSpeed : CONTROL.maxRelSpeed;
     if (rel > lim) continue;
-    if (dxz < bestD) {
-      bestD = dxz;
+    const score = Math.min(dxz, body + 0.15);
+    if (score < bestD) {
+      bestD = score;
       best = p;
     }
   }

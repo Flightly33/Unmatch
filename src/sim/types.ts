@@ -156,8 +156,9 @@ export interface BallState {
   lastTouchTeam: number;
   prevTouch: number;
   prevTouchTeam: number;
-  /** Kind of the last deliberate touch by lastTouch (for pass completion / assists). */
+  /** Kind of the last deliberate kick and who made it (for pass completion / assists). */
   lastKick: KickKind | 'none';
+  kicker: number;
   lastKickTime: number;
   /** Set when a shot is on target; cleared when anyone else touches it. */
   shotBy: number;
