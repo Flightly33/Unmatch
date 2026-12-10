@@ -165,6 +165,10 @@ export class App {
     document.addEventListener('pointerlockchange', () => {
       if (!this.input.pointerLocked && this.state === 'playing' && this.input.enabled) this.pause();
     });
+    // Embedded without pointer lock: clicking outside the game frame releases the mouse.
+    window.addEventListener('blur', () => {
+      if (this.input.freeMouseMode && this.state === 'playing' && this.input.enabled) this.pause();
+    });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && this.state === 'playing') this.pause();
     });
@@ -633,7 +637,7 @@ export class App {
     this.audio.updateCrowd(this.excitement, dtReal, this.state !== 'menu');
 
     // HUD.
-    const showClickToPlay = this.state === 'playing' && !this.input.pointerLocked && !this.testInput;
+    const showClickToPlay = this.state === 'playing' && !this.input.mouseActive && !this.testInput;
     if ((this.clickToPlay.style.display !== 'none') !== showClickToPlay) this.clickToPlay.style.display = showClickToPlay ? 'flex' : 'none';
     if (this.state === 'playing' || this.state === 'paused') {
       const { width, height } = this.renderer.size;

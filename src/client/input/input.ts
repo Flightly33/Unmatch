@@ -37,6 +37,10 @@ export class InputManager {
   private readonly curve = new CurveGate();
   private prevRaw = 0;
 
+  private freeMouse = false;
+  private freeActive = false;
+  private everLocked = false;
+
   constructor(
     private readonly canvas: HTMLCanvasElement,
     bindings: Bindings,
@@ -48,6 +52,10 @@ export class InputManager {
     document.addEventListener('mousedown', this.onMouseDown);
     document.addEventListener('mouseup', this.onMouseUp);
     document.addEventListener('mousemove', this.onMouseMove);
+    document.addEventListener('pointerlockchange', () => {
+      if (this.pointerLocked) this.everLocked = true;
+    });
+    document.addEventListener('pointerlockerror', () => this.lockFailed());
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('gamepadconnected', () => (this.gamepadConnected = true));
     window.addEventListener('gamepaddisconnected', () => (this.gamepadConnected = this.findPad() !== null));
@@ -69,18 +77,46 @@ export class InputManager {
     return document.pointerLockElement === this.canvas;
   }
 
+  /**
+   * True while the mouse steers the camera: pointer lock, or the free-mouse fallback used when
+   * the game is embedded in a page (e.g. a Google Sites iframe) that does not allow pointer lock.
+   */
+  get mouseActive(): boolean {
+    return this.pointerLocked || (this.freeMouse && this.freeActive);
+  }
+
+  /** Pointer lock is unavailable here, so the camera follows ordinary mouse movement. */
+  get freeMouseMode(): boolean {
+    return this.freeMouse;
+  }
+
   requestPointerLock(): void {
+    if (this.freeMouse) {
+      this.freeActive = true;
+      return;
+    }
     if (this.pointerLocked) return;
     try {
       const r = this.canvas.requestPointerLock() as unknown;
-      if (r instanceof Promise) r.catch(() => undefined);
+      if (r instanceof Promise) r.catch(() => this.lockFailed());
     } catch {
-      // Not allowed right now (e.g. cooldown after Esc); the app shows a click-to-play prompt.
+      this.lockFailed();
     }
   }
 
   exitPointerLock(): void {
+    this.freeActive = false;
     if (this.pointerLocked) document.exitPointerLock();
+  }
+
+  /**
+   * A refused lock right after Esc is a normal browser cooldown (the app shows click-to-play).
+   * Refused inside an embed before it ever worked means the frame forbids it: fall back.
+   */
+  private lockFailed(): void {
+    if (this.everLocked || window.self === window.top || this.freeMouse) return;
+    this.freeMouse = true;
+    this.freeActive = true;
   }
 
   private isTyping(e: Event): boolean {
@@ -123,6 +159,7 @@ export class InputManager {
 
   private onBlur = (): void => {
     this.held.clear();
+    this.freeActive = false;
   };
 
   private onMouseDown = (e: MouseEvent): void => {
@@ -132,7 +169,7 @@ export class InputManager {
       this.captureHandler(code);
       return;
     }
-    if (!this.enabled || !this.pointerLocked) return;
+    if (!this.enabled || !this.mouseActive) return;
     e.preventDefault();
     this.press(code);
   };
@@ -142,7 +179,7 @@ export class InputManager {
   };
 
   private onMouseMove = (e: MouseEvent): void => {
-    if (!this.enabled || !this.pointerLocked) return;
+    if (!this.enabled || !this.mouseActive) return;
     // Ignore absurd spikes some browsers emit when locking.
     if (Math.abs(e.movementX) > 400 || Math.abs(e.movementY) > 400) return;
     this.mouseDX += e.movementX;

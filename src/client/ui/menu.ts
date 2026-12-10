@@ -199,6 +199,10 @@ export class Menu {
           this.returnTo = 'main';
           this.show('settings');
         }),
+        // Inside another page's frame (e.g. a Google Site), offer the full-window version.
+        ...(window.self !== window.top
+          ? [this.btn('Open in a new tab', () => window.open(location.href, '_blank', 'noopener'), '', 'Bigger, and the mouse stays locked to the game')]
+          : []),
       ),
       h('div', { class: 'foot' }, 'Original game · procedural art · CC0 sounds via Openverse · play offline vs AI or online with friends'),
     );

@@ -355,6 +355,36 @@ paths are relative, so the game also runs from a sub-folder.
 play also needs the multiplayer server running somewhere Netlify can't host it; see below.
 Until then, **Play Online** on the Netlify site says that no multiplayer server is answering.
 
+### Put it on a Google Site (or any page builder)
+
+Google Sites can't host the game's files, so host them first and then show the game on your
+site.
+
+1. Publish the game on Netlify (above) and copy its address, e.g. `https://your-name.netlify.app`.
+2. Open [sites.google.com](https://sites.google.com) and create a site (or open yours).
+3. Do one or both of these:
+   - **Embed it in the page:** in the right panel choose **Insert > Embed**. On the **By URL**
+     tab, paste the address, choose **Whole page**, then **Insert**. Drag the box's corners to
+     make it big, at least 900 x 520.
+   - **Add a play button:** choose **Insert > Button**, name it "Play UNMATCH" and paste the
+     same address as the link. It opens the game in its own tab, which plays best.
+4. Click **Publish** (top right) and pick the site's web address.
+
+Inside an embed the browser may not let the game lock the mouse. The game then switches to
+free-mouse mode on its own: the camera turns as you move the mouse, and clicking outside the
+game pauses it. When the game is embedded, its main menu also shows **Open in a new tab**,
+which gives the full-window version. Other page builders that take an embed URL or an
+`<iframe>` work the same way, for example:
+
+```html
+<iframe src="https://your-name.netlify.app/" style="width:100%;height:600px;border:0"
+  allow="fullscreen; autoplay; gamepad"></iframe>
+```
+
+Offline modes (bots, Free Play) need only the Netlify site. Online play also needs the
+multiplayer server (below). School and office networks sometimes block `netlify.app` or
+`onrender.com`. If one is blocked, the game or online play won't load on that network.
+
 ## Multiplayer
 
 The server is a small Node process (`server/`). Browsers find it at a public address: no
