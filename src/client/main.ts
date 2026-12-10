@@ -23,6 +23,9 @@ function fatal(msg?: string): void {
 
 async function boot(): Promise<void> {
   document.title = `${BRAND.name} · Arcade Soccer`;
+  // Team colours live in branding.ts; expose them to CSS (goal banner, etc.).
+  document.documentElement.style.setProperty('--team0', BRAND.teams[0].ui);
+  document.documentElement.style.setProperty('--team1', BRAND.teams[1].ui);
   if (!webglAvailable()) {
     fatal();
     return;

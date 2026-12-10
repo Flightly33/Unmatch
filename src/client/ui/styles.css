@@ -685,11 +685,20 @@ table.stats tr.me td {
   color: #dfe8ff;
 }
 .banner.goal .big {
-  background: linear-gradient(95deg, #fff, var(--accent2));
+  background: linear-gradient(95deg, #fff 15%, var(--goal-color, var(--accent2)) 85%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  filter: drop-shadow(0 6px 24px rgba(182, 255, 59, 0.45));
+  /* Hard drop shadow first so the clipped gradient stays legible over the busy crowd. */
+  filter: drop-shadow(0 3px 0 rgba(4, 8, 20, 0.7)) drop-shadow(0 8px 26px var(--goal-glow, rgba(182, 255, 59, 0.45)));
+}
+.banner.goal.t0 {
+  --goal-color: var(--team0, #4d8dff);
+  --goal-glow: rgba(77, 141, 255, 0.55);
+}
+.banner.goal.t1 {
+  --goal-color: var(--team1, #ff7a45);
+  --goal-glow: rgba(255, 122, 69, 0.55);
 }
 .banner.goal.show {
   animation: banner-goal 2.6s ease-out forwards;

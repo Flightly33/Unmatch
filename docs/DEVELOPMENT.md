@@ -24,41 +24,69 @@ original branding, characters, stadium, UI, animation and audio.
 
 Legend: [x] done & tested · [~] partial · [ ] not started
 
-### Stage 1 — Playable foundation
-- [ ] Project scaffold (Vite, TS strict, sim/client split, tests)
-- [ ] Arena: rounded-rect walls, goals with posts/crossbar/nets, goal detection
-- [ ] Ball physics: gravity, drag, Magnus curve, spin, bounce w/ friction-spin coupling, rolling
-- [ ] Player locomotion: walk/jog/sprint, accel/decel, momentum-limited turning, stamina, jump
-- [ ] Third-person camera with crosshair aim, collision with arena, sprint FOV
-- [ ] Possession & dribbling (physical spring dribble, loses ball on blocks)
-- [ ] Shooting (charge, aim ray solver, curve/dip/float from movement input, momentum)
-- [ ] Passing (ground, driven, lob, teammate assist with lead), push ball, flick
-- [ ] Match flow: kickoff countdown, timer, goals, reset, golden-goal overtime, full time
-- [ ] 3v3 vs AI playable
-- [ ] Stadium visuals (pitch shader, boards, glass, stands, crowd, lights)
-- [ ] HUD (score, timer, stamina, power meter, crosshair, ball indicator)
+### Stage 1: Playable foundation
+- [x] Project scaffold (Vite, strict TS, sim/client split, Vitest, typecheck for 3 targets)
+- [x] Arena: rounded-rect walls, goals with posts/crossbar/nets, goal detection
+- [x] Ball physics: gravity, drag, Magnus curve, spin, bounce w/ friction-spin coupling, rolling
+- [x] Player locomotion: walk/jog/sprint, accel/decel, momentum-limited turning, stamina, jump
+- [x] Third-person camera with crosshair aim, spring-arm collision with the arena, sprint FOV, ball cam
+- [x] Possession & dribbling (spring dribble, first touch refuses balls that are too fast)
+- [x] Shooting (charge, aim-ray solver with drag compensation, curve from steering, momentum)
+- [x] Passing (tap/driven/lob, snaps to a teammate in the assist cone and leads them), push ball, flick
+- [x] Match flow: kickoff countdown, clock, goals, reset, golden-goal overtime, full time
+- [x] 3v3 vs AI playable
+- [x] Stadium visuals (pitch shader, boards, glass, nets, stands, animated crowd, canopy, lights)
+- [x] HUD (score, clock, possession, stamina, charge ring, crosshair, off-screen ball arrow, hints, name tags)
 
-### Stage 2 — Complete gameplay
-- [ ] Standing tackle, slide tackle, defensive stance, dash, dive
-- [ ] Goalkeeper: dynamic role, catch/parry, dives, holding/throw/punt
-- [ ] Volley system: kick, volley, side volley, header, diving header, bicycle kick
-- [ ] Procedural animation for all actions
-- [ ] Special abilities framework + abilities
+### Stage 2: Complete gameplay
+- [x] Standing tackle (also contextual on Shoot), slide tackle, defensive stance, dash, dive
+- [x] Goalkeeper: automatic role in own box, catch/parry, low/mid/high dives, hold/throw/punt
+- [x] Strikes: kick, volley, side volley, header, diving header, bicycle kick (chosen by ball position)
+- [x] Procedural animation for every action (checked on pose contact sheets, side + front)
+- [ ] Special abilities framework + the 7 listed abilities (only the input bit `BTN.ABILITY` is reserved)
 
-### Stage 3 — AI & modes
-- [ ] AI roles (carrier, presser, support, cover, GK), difficulty levels
-- [ ] Quick Match, Bot Match (1v1–5v5), Free Play, Goalkeeper Training
-- [ ] Main menu, settings, controls guide, customization
+### Stage 3: AI & modes
+- [x] AI roles (carrier, presser, support, cover, keeper) and Rookie/Pro/Elite difficulty
+- [~] Modes: Quick Match, Bot Match 1v1-5v5, Free Play (AI keeper / empty net, ball + cross tools) done;
+      Goalkeeper Training not started
+- [~] Main menu, pause, results + rematch, settings (gameplay/graphics/audio/rebinding), controls guide
+      done; customization not started
 
-### Stage 4 — Online multiplayer
-- [ ] Authoritative server, rooms, join codes/links, reconnection, bots fill slots
+### Stage 4: Online multiplayer
+- [ ] Authoritative Node server running `src/sim`, rooms, join codes/links, reconnection, bots fill slots
 - [ ] Client prediction, reconciliation, interpolation
 
-### Stage 5 — Polish
-- [ ] Replays, celebrations, effects, audio mix, performance presets, adaptive resolution
+### Stage 5: Polish
+- [~] Goal sequence (banner, slow motion, orbit camera, confetti, net bulge), particles, procedural
+      audio with a reactive crowd, quality presets, adaptive resolution, loader, WebGL 2 check done;
+      replays not started
 
-### Stage 6 — Deployment
-- [ ] Vercel/Netlify frontend config, Render/Fly backend config, env example, docs
+### Stage 6: Deployment
+- [~] Static build works from any path (`base: './'`), deploy notes in README; no provider configs yet
+      (hosting not chosen) and no backend to deploy
+
+## Verification log
+
+- `npm test`: 34 sim tests (physics, mechanics, match flow, determinism, full bot matches).
+- `npm run test:e2e`: headless Chromium plays through the real UI (menus, Free Play goal, pause,
+  1v1 match to results, rematch, quality switch, key rebinding), failing on any page error.
+- Manual browser checks by screenshot: menu over the attract match, kickoff, goal sequence,
+  23 animation poses from two angles, stadium from corner/top/goal-line views.
+- Bug found by screenshot and fixed: in SwiftShader, the 400 m ground quad under the pitch got
+  wrong depth at certain drawing-buffer sizes (adaptive resolution made it appear intermittent)
+  and covered the pitch. Replaced by a subdivided ring that never overlaps the pitch, and
+  checked with a sweep over 3 viewports x 21 render scales x 3 camera views.
 
 ## Known gaps / open questions
-(kept current as work progresses)
+
+- **Only tested in headless Chromium with software rendering.** Real-GPU frame times, Firefox and
+  Safari (pointer lock, Web Audio), and real gamepads (standard mapping assumed) are untested.
+- **Audio has only been checked for errors**, not listened to. Mix levels need a human ear.
+- **No touch controls**; phones/tablets are not supported yet.
+- **Characters are segmented low-poly figures** (no skinning) and the crowd is voxel-style. Art
+  direction is an open question; the rig's joint set allows swapping in skinned glTF later.
+- **Bundle** is one ~735 KB chunk (~199 KB gzip). Splitting three.js into its own chunk would help
+  caching.
+- **Branding**: "UNMATCH" is close to Rematch and to the Unmatched board game; see README.
+- **Multiplayer design** (Stage 4) still needs: Colyseus version check, input/snapshot protocol,
+  how much client prediction to do for the ball, and hosting.
