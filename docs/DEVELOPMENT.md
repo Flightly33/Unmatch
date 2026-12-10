@@ -34,6 +34,14 @@ Legend: [x] done & tested · [~] partial · [ ] not started
 - [x] Possession & dribbling (spring dribble, first touch refuses balls that are too fast)
 - [x] Shooting (charge, aim-ray solver with drag compensation, curve from steering, momentum)
 - [x] Passing (tap/driven/lob, snaps to a teammate in the assist cone and leads them), push ball, flick
+- [x] Skills: curled shots (right mouse while charging; bend compensated so it returns to the
+      crosshair), rainbow flick (slide key with the ball), sideways jump kick (strike when
+      airborne, or auto-hop, with the ball beside you). Possession no longer drops on sharp
+      turns: the ball orbits the carrier and is lost only 2 m from the body. A loose ball
+      wedged on top of players drops off after 0.4 s. Protocol version 2.
+      Checked by screenshots (CURVE tag, rainbow lift frames, jump kick mid-air) and tests.
+      The 5v5 bot test now plays six games (5v5 scores under one goal per 3 minutes, so two
+      games made "someone scores" a coin flip).
 - [x] Match flow: kickoff countdown, clock, goals, reset, golden-goal overtime, full time
 - [x] 3v3 vs AI playable
 - [x] Stadium visuals (pitch shader, boards, glass, nets, stands, animated crowd, canopy, lights)
@@ -87,8 +95,8 @@ Legend: [x] done & tested · [~] partial · [ ] not started
 
 ## Verification log
 
-- `npm test`: 56 tests: 34 sim (physics, mechanics, match flow, determinism, full bot matches),
-  8 Simple-controls, 7 network codec/prediction, 3 real-server integration, 4 sample loader
+- `npm test`: 65 tests: 41 sim (physics, mechanics, skills, match flow, determinism, full bot
+  matches), 10 controls (Simple mapping, right-mouse curve), 7 network codec/prediction, 3 real-server integration, 4 sample loader
   (silence trim, seamless loop, every sound file present with credits).
 - `npm run test:e2e:online`: two browser profiles play an online match through the real server
   (private room, invite link, team switch, host start, replicated movement, pause, leave → bot).

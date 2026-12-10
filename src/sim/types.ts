@@ -17,6 +17,8 @@ export const BTN = {
   DASH: 1 << 9,
   ABILITY: 1 << 10,
   TACKLE: 1 << 11,
+  /** Held while charging a shot: curl it (right mouse while left is held). */
+  CURVE: 1 << 12,
 } as const;
 
 /**
@@ -43,6 +45,7 @@ export type ActionKind =
   | 'lob'
   | 'push'
   | 'flick'
+  | 'rainbow'
   | 'strike'
   | 'tackle'
   | 'slide'
@@ -56,7 +59,7 @@ export type ActionKind =
   | 'knockdown'
   | 'celebrate';
 
-export type StrikeType = 'kick' | 'volley' | 'sideVolley' | 'header' | 'divingHeader' | 'bicycle' | 'whiff';
+export type StrikeType = 'kick' | 'volley' | 'sideVolley' | 'jumpKick' | 'header' | 'divingHeader' | 'bicycle' | 'whiff';
 export type StrikeIntent = 'shot' | 'pass';
 export type ChargeKind = 'none' | 'shoot' | 'pass' | 'lob';
 
@@ -66,6 +69,7 @@ export type KickKind =
   | 'lob'
   | 'push'
   | 'flick'
+  | 'rainbow'
   | 'volley'
   | 'header'
   | 'bicycle'
@@ -129,6 +133,8 @@ export interface PlayerState {
 
   charge: number;
   chargeKind: ChargeKind;
+  /** 1 while a shot is being curled (Curve held), latched when the shot is released. */
+  curl: number;
 
   cdSlide: number;
   cdDash: number;
@@ -164,6 +170,8 @@ export interface BallState {
   shotBy: number;
   shotOnTarget: boolean;
   onGround: boolean;
+  /** Seconds a loose ball has sat motionless off the ground (lodged on bodies). */
+  stuckT: number;
 }
 
 export type MatchPhase = 'kickoff' | 'playing' | 'goal' | 'ended' | 'freeplay';

@@ -3,9 +3,10 @@
 // bodies, pinned against walls, knocked loose) rather than being glued to the player.
 
 import { wallDistance, type SdfOut } from './arena';
-import { BALL, CONTROL } from './config';
+import { ACTION, BALL, CONTROL } from './config';
 import { cannotControl } from './player';
-import type { KickKind, PlayerState, World } from './types';
+import type { BallState, KickKind, PlayerState, World } from './types';
+import { angleDiff } from './vec';
 
 const R = BALL.radius;
 const sdf: SdfOut = { nx: 0, nz: 0 };
@@ -57,7 +58,11 @@ export function gainPossession(w: World, p: PlayerState): void {
 }
 
 const isKickAction = (a: string): boolean =>
-  a === 'shoot' || a === 'pass' || a === 'lob' || a === 'flick' || a === 'push';
+  a === 'shoot' || a === 'pass' || a === 'lob' || a === 'flick' || a === 'push' || a === 'rainbow';
+
+/** Rainbow flick in its lift phase: the ball is carried up the back of the leg, over the head. */
+export const rainbowLifting = (p: PlayerState): boolean =>
+  p.action === 'rainbow' && !p.actionDone && p.actionT >= ACTION.rainbow.lift;
 
 /** Where the dribbled ball wants to be. */
 export function dribbleTarget(w: World, p: PlayerState, out: { x: number; z: number }): void {
@@ -73,6 +78,22 @@ export function dribbleTarget(w: World, p: PlayerState, out: { x: number; z: num
   const rz = fx;
   let tx = p.pos.x + fx * lead + rx * 0.06;
   let tz = p.pos.z + fz * lead + rz * 0.06;
+  // When the carrier turns sharply, the ball swings around the body rather than through it
+  // or out of reach: the target turns at most `orbitStep` per tick from where the ball is.
+  const b = w.ball;
+  const bx = b.pos.x - p.pos.x;
+  const bz = b.pos.z - p.pos.z;
+  if (b.owner === p.id && bx * bx + bz * bz > 0.04) {
+    const ab = Math.atan2(bx, bz);
+    const at = Math.atan2(tx - p.pos.x, tz - p.pos.z);
+    const d = angleDiff(ab, at);
+    if (Math.abs(d) > CONTROL.orbitStep) {
+      const a = ab + Math.sign(d) * CONTROL.orbitStep;
+      const rad = Math.max(lead, 0.55);
+      tx = p.pos.x + Math.sin(a) * rad;
+      tz = p.pos.z + Math.cos(a) * rad;
+    }
+  }
   // Never ask the ball to go through a wall.
   const d = wallDistance(w.arena, tx, tz, sdf);
   if (d < R + 0.04) {
@@ -104,6 +125,10 @@ export function applyPossessionForces(w: World, dt: number): void {
     b.onGround = false;
     return;
   }
+  if (rainbowLifting(p)) {
+    carryRainbow(b, p);
+    return;
+  }
   dribbleTarget(w, p, tgt);
   const k = p.sprinting ? CONTROL.dribbleSpringSprint : CONTROL.dribbleSpring;
   const dvx0 = p.vel.x + (tgt.x - b.pos.x) * k - b.vel.x;
@@ -115,6 +140,30 @@ export function applyPossessionForces(w: World, dt: number): void {
   b.vel.z += dvz0 * f;
   // Keep a dribbled ball low: kill upward bounce.
   if (b.pos.y > R + 0.02 && b.vel.y > 0) b.vel.y *= 0.5;
+}
+
+/**
+ * Rainbow lift: the ball rides a scripted path from the heel, up the back and over the head.
+ * It eases in from wherever the ball is, so the first frames don't jump.
+ */
+function carryRainbow(b: BallState, p: PlayerState): void {
+  const L = ACTION.rainbow;
+  const s = Math.min(1, (p.actionT - L.lift) / (L.contact - L.lift));
+  const fx = Math.sin(p.yaw);
+  const fz = Math.cos(p.yaw);
+  const back = -0.32 + 0.3 * s * s; // behind the body, drifting forward at the top
+  const tx = p.pos.x + fx * back;
+  const tz = p.pos.z + fz * back;
+  const ty = p.pos.y + R + 2.0 * Math.sin((s * Math.PI) / 2) ** 1.5;
+  const k = Math.min(1, 0.3 + s * 1.4);
+  b.pos.x += (tx - b.pos.x) * k;
+  b.pos.y += (ty - b.pos.y) * k;
+  b.pos.z += (tz - b.pos.z) * k;
+  b.vel.x = p.vel.x;
+  b.vel.y = 0;
+  b.vel.z = p.vel.z;
+  b.spin.x = b.spin.y = b.spin.z = 0;
+  b.onGround = false;
 }
 
 /** Owner loses the ball when disabled or when it gets away from them. */
@@ -133,10 +182,12 @@ export function updateControl(w: World, dt: number): void {
       if (!o.isGK) releaseBall(w);
       return;
     }
-    dribbleTarget(w, o, tgt);
-    const dx = b.pos.x - tgt.x;
-    const dz = b.pos.z - tgt.z;
-    if (ownerDisabled(o) || dx * dx + dz * dz > CONTROL.loseDistance ** 2 || b.pos.y > CONTROL.loseHeight) {
+    if (rainbowLifting(o)) return;
+    // Measured from the body, not the dribble point: turning (even a full about-face)
+    // swings the ball around the carrier and never drops it on its own.
+    const dx = b.pos.x - o.pos.x;
+    const dz = b.pos.z - o.pos.z;
+    if (ownerDisabled(o) || dx * dx + dz * dz > CONTROL.loseDistance ** 2 || b.pos.y - o.pos.y > CONTROL.loseHeight) {
       releaseBall(w);
     }
     return;

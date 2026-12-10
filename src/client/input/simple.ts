@@ -12,6 +12,28 @@ export interface InputContext {
   isGK: boolean;
 }
 
+/**
+ * Curve: pressing Pass (right mouse / RB) while Shoot is held curls the shot instead of
+ * passing. Pass stays swallowed until it is let go, so releasing the shot first never fires
+ * a stray pass. Used by both control schemes, before the Simple mapping.
+ */
+export class CurveGate {
+  private active = false;
+
+  reset(): void {
+    this.active = false;
+  }
+
+  map(raw: number, prevRaw: number): number {
+    const passHeld = (raw & BTN.PASS) !== 0;
+    const passPressed = passHeld && (prevRaw & BTN.PASS) === 0;
+    if (!this.active && passPressed && raw & BTN.SHOOT) this.active = true;
+    if (this.active && !passHeld) this.active = false;
+    if (!this.active) return raw;
+    return (raw & ~BTN.PASS) | BTN.CURVE;
+  }
+}
+
 /** Ticks Pass must be held, with the ball at your feet, before it turns into a lob (~170 ms). */
 export const LOB_HOLD_TICKS = 10;
 type PassMode = 'idle' | 'wait' | 'lob' | 'tapRelease' | 'raw';
@@ -31,7 +53,8 @@ export class SimpleMapper {
    */
   map(raw: number, ctx: InputContext): number {
     let b = raw;
-    if (b & BTN.SLIDE && ctx.isGK) b = (b & ~BTN.SLIDE) | BTN.DIVE;
+    // C dives as the keeper; with the ball at your feet it is the rainbow flick for everyone.
+    if (b & BTN.SLIDE && ctx.isGK && !ctx.hasBall) b = (b & ~BTN.SLIDE) | BTN.DIVE;
     if (b & BTN.PUSH && !ctx.hasBall) b = (b & ~BTN.PUSH) | BTN.DASH;
     // Pass: tap passes, holding with the ball at your feet lobs. Without the ball it goes
     // straight through so first-time passes keep their timing.

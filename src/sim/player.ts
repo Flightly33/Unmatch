@@ -41,6 +41,7 @@ export function createPlayer(id: number, entry: RosterEntry, slot: number): Play
     actionFlag: false,
     charge: 0,
     chargeKind: 'none',
+    curl: 0,
     cdSlide: 0,
     cdDash: 0,
     cdTackle: 0,
@@ -122,6 +123,9 @@ export function updateLocomotion(w: World, p: PlayerState, inp: PlayerInput, dt:
     speedCap = before ? 3.4 : 7;
   } else if (a === 'push') {
     control = 0.8;
+  } else if (a === 'rainbow') {
+    // Keep the run going: the ball drops ahead of you.
+    control = 0.5;
   } else if (a === 'strike') {
     control = p.actionT < p.contactT ? 0.15 : 0.45;
     speedCap = p.actionT < p.contactT ? Infinity : 6;

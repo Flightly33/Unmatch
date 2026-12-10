@@ -40,6 +40,7 @@ export function startAction(p: PlayerState, kind: ActionKind, dur: number, conta
 export function cancelCharge(p: PlayerState): void {
   p.chargeKind = 'none';
   p.charge = 0;
+  p.curl = 0;
 }
 
 export function stumble(w: World, p: PlayerState, dur: number = ACTION.stumble.dur): void {
@@ -218,6 +219,28 @@ function startGkDive(w: World, p: PlayerState, inp: PlayerInput): void {
   w.events.push({ type: 'dive', player: p.id });
 }
 
+/** Rainbow flick: roll the ball up the back of the leg and over your own head. */
+function startRainbow(p: PlayerState): void {
+  if (p.cdPush > 0 || !p.onGround) return;
+  startAction(p, 'rainbow', ACTION.rainbow.dur, ACTION.rainbow.contact);
+  p.cdPush = 1.1;
+}
+
+/** Released over the head: a high, soft arc that drops ~3 m ahead of the runner. */
+function rainbowVelocity(p: PlayerState, outVel: Vec3, outSpin: Vec3): void {
+  const fx = Math.sin(p.yaw);
+  const fz = Math.cos(p.yaw);
+  const along = Math.max(0, p.vel.x * fx + p.vel.z * fz);
+  const fwd = along * 0.95 + 3.3;
+  outVel.x = fx * fwd;
+  outVel.y = 3.4;
+  outVel.z = fz * fwd;
+  // A little topspin so it dips down onto the runner's path.
+  outSpin.x = fz * 7;
+  outSpin.y = 0;
+  outSpin.z = -fx * 7;
+}
+
 function startKick(p: PlayerState, kind: 'shoot' | 'pass' | 'lob' | 'gkThrow' | 'gkPunt', charge: number): void {
   const t = ACTION[kind];
   startAction(p, kind, t.dur, t.contact);
@@ -232,6 +255,7 @@ function fireCharge(w: World, p: PlayerState, inp: PlayerInput): void {
   const holding = hasBall && b.held;
   const kind = p.chargeKind;
   const charge = p.charge;
+  const curl = p.curl;
   if (kind === 'shoot') {
     if (holding) startKick(p, 'gkPunt', charge);
     else if (hasBall) startKick(p, 'shoot', charge);
@@ -246,6 +270,8 @@ function fireCharge(w: World, p: PlayerState, inp: PlayerInput): void {
     else cancelCharge(p);
   }
   cancelCharge(p);
+  // A curled shot keeps its curl until the foot meets the ball.
+  if (kind === 'shoot') p.curl = curl;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -264,6 +290,7 @@ function performKick(w: World, p: PlayerState, inp: PlayerInput, target: Vec3 | 
     case 'shoot': {
       const speed = shotVelocity(w, p, inp, tgt, p.actionPower, vel, spin);
       kickBall(w, p, vel, spin, 'shot', speed / SHOT.maxTotal);
+      p.curl = 0;
       break;
     }
     case 'pass':
@@ -282,6 +309,10 @@ function performKick(w: World, p: PlayerState, inp: PlayerInput, target: Vec3 | 
     case 'flick':
       flickVelocity(p, inp, vel, spin);
       kickBall(w, p, vel, spin, 'flick', 0.3, 0.36);
+      break;
+    case 'rainbow':
+      rainbowVelocity(p, vel, spin);
+      kickBall(w, p, vel, spin, 'rainbow', 0.3, 0.5);
       break;
     case 'gkPunt':
       b.held = false;
@@ -398,7 +429,7 @@ function finishAction(p: PlayerState): void {
       startAction(p, 'getup', ACTION.getup.dur);
       return;
     case 'strike':
-      if (p.strikeType === 'bicycle' || p.strikeType === 'divingHeader') {
+      if (p.strikeType === 'bicycle' || p.strikeType === 'divingHeader' || p.strikeType === 'jumpKick') {
         startAction(p, 'getup', ACTION.getup.dur);
         return;
       }
@@ -424,6 +455,7 @@ function stepAction(w: World, p: PlayerState, inp: PlayerInput, dt: number): voi
     case 'lob':
     case 'push':
     case 'flick':
+    case 'rainbow':
     case 'gkThrow':
     case 'gkPunt':
       if (!p.actionDone && p.actionT >= p.contactT) {
@@ -484,6 +516,7 @@ const BUSY: ReadonlySet<ActionKind> = new Set([
   'lob',
   'push',
   'flick',
+  'rainbow',
   'strike',
   'tackle',
   'slide',
@@ -545,6 +578,7 @@ export function updatePlayerActions(w: World, p: PlayerState, inp: PlayerInput, 
     const ct = p.chargeKind === 'shoot' ? SHOT.chargeTime : p.chargeKind === 'pass' ? PASS.chargeTime : PASS.lobChargeTime;
     p.charge = Math.min(1, p.charge + dt / ct);
     const bit = p.chargeKind === 'shoot' ? BTN.SHOOT : p.chargeKind === 'pass' ? BTN.PASS : BTN.LOB;
+    if (p.chargeKind === 'shoot') p.curl = btn & BTN.CURVE ? 1 : 0;
     if (released & bit) fireCharge(w, p, inp);
     p.stance = false;
     return;
@@ -587,6 +621,10 @@ export function updatePlayerActions(w: World, p: PlayerState, inp: PlayerInput, 
   }
   if (pressed & BTN.TACKLE) {
     if (!hasBall) startTackle(w, p);
+    return;
+  }
+  if (pressed & (BTN.SLIDE | BTN.DIVE) && hasBall && !holding && !(p.isGK && pressed & BTN.DIVE)) {
+    startRainbow(p);
     return;
   }
   if (pressed & BTN.SLIDE) {

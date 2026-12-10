@@ -164,3 +164,65 @@ export function lobSpeed(from: Vec3, target: Vec3, pitch: number, spin: Vec3, ma
   }
   return (lo + hi) / 2;
 }
+
+/**
+ * Sideways miss (metres, positive = to the right of the line from `from` to `target`) of a
+ * ball launched with `vel` and `spin` when its progress along that line reaches the target.
+ */
+function lateralMiss(from: Vec3, target: Vec3, vel: Vec3, spin: Vec3): number {
+  let hx = target.x - from.x;
+  let hz = target.z - from.z;
+  const d = Math.sqrt(hx * hx + hz * hz) || 1;
+  hx /= d;
+  hz /= d;
+  // Right of heading (hx,hz) is (-hz, hx).
+  const rx = -hz;
+  const rz = hx;
+  let { x: vx, y: vy, z: vz } = vel;
+  let x = 0;
+  let z = 0;
+  let wx = spin.x;
+  let wy = spin.y;
+  let wz = spin.z;
+  const km = BALL.magnusK;
+  const sd = Math.exp(-BALL.spinDampAir * H);
+  for (let t = 0; t < 4; t += H) {
+    const s = Math.sqrt(vx * vx + vy * vy + vz * vz);
+    const kd = BALL.dragK * s;
+    const ax = -kd * vx + km * (wy * vz - wz * vy);
+    const ay = -kd * vy + km * (wz * vx - wx * vz) - GRAVITY;
+    const az = -kd * vz + km * (wx * vy - wy * vx);
+    vx += ax * H;
+    vy += ay * H;
+    vz += az * H;
+    x += vx * H;
+    z += vz * H;
+    wx *= sd;
+    wy *= sd;
+    wz *= sd;
+    if (x * hx + z * hz >= d) return x * rx + z * rz;
+  }
+  return 0;
+}
+
+/**
+ * For a deliberately curled shot: turn the launch direction so the bend brings the ball back
+ * onto the target (it starts out wide and swings in), as a real curler aimed at a post does.
+ */
+export function compensateCurl(from: Vec3, target: Vec3, spin: Vec3, vel: Vec3): void {
+  const d = Math.hypot(target.x - from.x, target.z - from.z);
+  if (d < 1) return;
+  for (let i = 0; i < 3; i++) {
+    const miss = lateralMiss(from, target, vel, spin);
+    if (Math.abs(miss) < 0.05) return;
+    // Rotate horizontally by the angle that cancels the miss (yaw rotates toward +X).
+    // Right of heading is -X-ish in this yaw convention, so a miss to the right needs a turn left.
+    const a = Math.atan2(miss, d);
+    const c = Math.cos(a);
+    const s = Math.sin(a);
+    const x = vel.x * c + vel.z * s;
+    const z = -vel.x * s + vel.z * c;
+    vel.x = x;
+    vel.z = z;
+  }
+}

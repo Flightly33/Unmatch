@@ -117,6 +117,26 @@ function bodyCapsule(p: PlayerState, out: Capsule): void {
   out.r = PLAYER.bodyRadius;
 }
 
+/**
+ * A loose ball can come to rest balanced on top of two players pressed together, out of
+ * everyone's reach. After a moment it drops off in a seeded-random direction.
+ */
+function dislodgeBall(w: World): void {
+  const b = w.ball;
+  const sp = Math.hypot(b.vel.x, b.vel.y, b.vel.z);
+  if (b.owner >= 0 || b.held || b.pos.y < R + 0.3 || sp > 0.6) {
+    b.stuckT = 0;
+    return;
+  }
+  b.stuckT += DT;
+  if (b.stuckT < 0.4) return;
+  b.stuckT = 0;
+  const a = rngNext(w.rng) * Math.PI * 2;
+  b.vel.x += Math.sin(a) * 2.2;
+  b.vel.z += Math.cos(a) * 2.2;
+  b.vel.y = Math.max(b.vel.y, 1.2);
+}
+
 function collideBallBody(w: World, p: PlayerState): void {
   const b = w.ball;
   bodyCapsule(p, cap);
@@ -268,6 +288,7 @@ export function stepWorld(w: World, inputs: ReadonlyArray<PlayerInput | undefine
       }
     }
     updateControl(w, DT);
+    dislodgeBall(w);
   }
   w.tick++;
   w.time += DT;

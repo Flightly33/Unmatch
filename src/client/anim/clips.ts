@@ -76,6 +76,24 @@ export const CLIPS = {
     [1.5, { upperArmL: [0.2, 0.8], foreArmL: [0.4], upperArmR: [0.1, 0.8], foreArmR: [0.4], thighL: [0.35], shinL: [0.7], thighR: [0.15], shinR: [1.1], spine: [0.05], root: { h: 0.08 } }],
     [2, { ...NEUTRAL }],
   ]),
+  // Rainbow flick: step past the ball, roll it up the back of the right leg with the left
+  // foot, heel it over the head while leaning forward, then hop after it.
+  rainbow: clip(true, [
+    [0, { ...ARMS_BAL, thighL: [0.3], shinL: [0.4], thighR: [-0.1], shinR: [0.5], spine: [0.1], root: { h: -0.03 } }],
+    [0.45, { upperArmL: [0.2, 1.0], foreArmL: [0.4], upperArmR: [0.1, 0.95], foreArmR: [0.4], thighL: [0.05], shinL: [0.5], footL: [-0.3], thighR: [-0.45], shinR: [1.1], footR: [-0.3], spine: [0.22], root: { h: -0.05 } }],
+    [1, { upperArmL: [0.4, 1.25], foreArmL: [0.4], upperArmR: [0.3, 1.2], foreArmR: [0.4], thighL: [0.15], shinL: [0.35], footL: [-0.55], thighR: [-0.6], shinR: [2.25], footR: [-0.9], spine: [0.45], chest: [0.15], root: { h: 0.06, pitch: 0.18 } }],
+    [1.5, { upperArmL: [0.2, 0.9], foreArmL: [0.4], upperArmR: [0.1, 0.9], foreArmR: [0.4], thighL: [0.4], shinL: [0.7], thighR: [0.2], shinR: [0.9], spine: [0.2], root: { h: 0.07 } }],
+    [2, { ...NEUTRAL }],
+  ]),
+  // Signature jump kick (ball on the right): leap, lay out sideways in the air and sweep the
+  // right leg through the ball while the left tucks (scissor), landing on the left side.
+  jumpKick: clip(true, [
+    [0, { ...ARMS_BAL, thighL: [0.5], shinL: [1.0], thighR: [0.4], shinR: [0.9], spine: [0.2], root: { h: -0.12, roll: -0.2 } }],
+    [0.5, { upperArmL: [0.3, 1.4], foreArmL: [0.3], upperArmR: [0.2, 1.1], foreArmR: [0.3], thighL: [1.2], shinL: [1.3], thighR: [0.4, 0.6], shinR: [1.0], footR: [-0.4], spine: [0, 0.2, -0.2], root: { h: 0.2, roll: -0.9 } }],
+    [1, { upperArmL: [0.3, 1.7], foreArmL: [0.2], upperArmR: [0.1, 1.2], foreArmR: [0.3], thighL: [0.3], shinL: [1.2], thighR: [1.4, 1.2, 0.2], shinR: [0.12], footR: [-0.6], spine: [0, -0.2, -0.3], root: { h: 0.35, roll: -1.35, yaw: -0.3 } }],
+    [1.5, { upperArmL: [0.4, 1.9], foreArmL: [0.3], upperArmR: [0.3, 1.1], foreArmR: [0.4], thighL: [0.4], shinL: [0.9], thighR: [0.8, 0.9], shinR: [0.5], spine: [0.05, -0.1, -0.2], root: { h: 0.25, roll: -1.45, yaw: -0.4 } }],
+    [2, { upperArmL: [0.6, 2.2], foreArmL: [0.5], upperArmR: [0.5, 1.6], foreArmR: [0.5], thighL: [0.4, 0.15], shinL: [0.8], thighR: [0.4], shinR: [0.7], spine: [0.15], root: { h: 0.06, roll: -1.48, yaw: -0.4 } }],
+  ]),
   volley: clip(true, [
     [0, { upperArmL: [0.3, 1.2], foreArmL: [0.4], upperArmR: [-0.1, 1.0], foreArmR: [0.4], thighL: [0.15], shinL: [0.35], thighR: [0.15], shinR: [1.45], footR: [-0.5], spine: [-0.15, 0.15], root: { h: -0.04, pitch: -0.08 } }],
     [1, { upperArmL: [0.2, 1.25], foreArmL: [0.4], upperArmR: [-0.3, 1.0], foreArmR: [0.4], thighL: [0.1], shinL: [0.3], thighR: [1.35], shinR: [0.18], footR: [-0.65], spine: [-0.25, -0.1], root: { h: -0.03, pitch: -0.14 } }],

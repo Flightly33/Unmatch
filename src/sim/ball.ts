@@ -26,6 +26,7 @@ export function createBall(): BallState {
     shotBy: -1,
     shotOnTarget: false,
     onGround: true,
+    stuckT: 0,
   };
 }
 

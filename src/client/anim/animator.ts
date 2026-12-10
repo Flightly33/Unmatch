@@ -384,6 +384,10 @@ export class Animator {
         clip = CLIPS.flick;
         tt = phased(p.contactT);
         break;
+      case 'rainbow':
+        clip = CLIPS.rainbow;
+        tt = phased(p.contactT);
+        break;
       case 'gkThrow':
         clip = CLIPS.gkThrow;
         tt = phased(p.contactT);
@@ -401,6 +405,9 @@ export class Animator {
             break;
           case 'sideVolley':
             clip = CLIPS.sideVolley;
+            break;
+          case 'jumpKick':
+            clip = CLIPS.jumpKick;
             break;
           case 'header':
             clip = CLIPS.header;
@@ -455,7 +462,7 @@ export class Animator {
     if (clip) sampleClip(clip, tt, out);
     if (mirror) mirrorPose(out);
     let w = wIn > 0 ? sstep(0, wIn, t) : 1;
-    const endsDown = ENDS_ON_GROUND.has(a) || (a === 'strike' && (p.strikeType === 'bicycle' || p.strikeType === 'divingHeader'));
+    const endsDown = ENDS_ON_GROUND.has(a) || (a === 'strike' && (p.strikeType === 'bicycle' || p.strikeType === 'divingHeader' || p.strikeType === 'jumpKick'));
     if (!endsDown) w *= 1 - sstep(dur - 0.12, dur, t);
     return w;
   }

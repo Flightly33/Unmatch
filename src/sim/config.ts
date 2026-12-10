@@ -77,7 +77,10 @@ export const CONTROL = {
   dribbleSpring: 14,
   dribbleSpringSprint: 8,
   dribbleMaxAccel: 70,
-  loseDistance: 1.7,
+  /** The carrier loses the ball when it gets this far from their body. */
+  loseDistance: 2.0,
+  /** Most the dribbled ball may swing around the body per tick when the carrier turns (rad). */
+  orbitStep: 0.85,
   loseHeight: 1.25,
   /** After kicking, the kicker can't re-control for this long. */
   kickNoTouch: 0.3,
@@ -91,6 +94,10 @@ export const SHOT = {
   maxTotal: 40,
   /** Side spin (rad/s) at full lateral input. */
   curveSpin: 26,
+  /** Side spin of a deliberately curled shot (Curve held). */
+  curlSpin: 60,
+  /** Curled shots trade a little pace for the bend. */
+  curlPace: 0.88,
   /** Top/back spin (rad/s) at full forward/back input. */
   liftSpin: 22,
   /** Random spread at full charge (degrees) — power costs precision. */
@@ -121,6 +128,8 @@ export const ACTION = {
   lob: { dur: 0.42, contact: 0.13 },
   push: { dur: 0.26, contact: 0.05 },
   flick: { dur: 0.42, contact: 0.1 },
+  /** Rainbow flick: the ball is rolled up the back of the leg from `lift`, released over the head at `contact`. */
+  rainbow: { dur: 0.62, contact: 0.3, lift: 0.05 },
   tackle: { dur: 0.42, activeStart: 0.05, activeEnd: 0.28, missRecover: 0.22 },
   slide: { dur: 0.72, activeStart: 0.03, activeEnd: 0.6 },
   getup: { dur: 0.48 },
@@ -137,10 +146,10 @@ export const ACTION = {
 export const STRIKE = {
   /** How far ahead (s) a released strike searches for the ball. */
   window: 0.42,
-  windup: { kick: 0.09, volley: 0.1, sideVolley: 0.12, header: 0.07, divingHeader: 0.14, bicycle: 0.16, whiff: 0 },
-  follow: { kick: 0.32, volley: 0.36, sideVolley: 0.42, header: 0.3, divingHeader: 0.55, bicycle: 0.7, whiff: 0.4 },
-  powerMul: { kick: 1.0, volley: 1.08, sideVolley: 1.02, header: 0.72, divingHeader: 0.86, bicycle: 1.0, whiff: 0 },
-  spreadDeg: { kick: 3, volley: 5, sideVolley: 6, header: 6, divingHeader: 7, bicycle: 8, whiff: 0 },
+  windup: { kick: 0.09, volley: 0.1, sideVolley: 0.12, jumpKick: 0.14, header: 0.07, divingHeader: 0.14, bicycle: 0.16, whiff: 0 },
+  follow: { kick: 0.32, volley: 0.36, sideVolley: 0.42, jumpKick: 0.75, header: 0.3, divingHeader: 0.55, bicycle: 0.7, whiff: 0.4 },
+  powerMul: { kick: 1.0, volley: 1.08, sideVolley: 1.02, jumpKick: 1.15, header: 0.72, divingHeader: 0.86, bicycle: 1.0, whiff: 0 },
+  spreadDeg: { kick: 3, volley: 5, sideVolley: 6, jumpKick: 4, header: 6, divingHeader: 7, bicycle: 8, whiff: 0 },
   maxWarp: 0.8,
   incomingBonus: 0.15,
 } as const;

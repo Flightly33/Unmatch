@@ -197,7 +197,7 @@ export class AudioEngine {
     const d = this.out(pan);
     const p = Math.min(1, Math.max(0.15, power));
     const jitter = 0.94 + Math.random() * 0.12;
-    const light = kind === 'push' || kind === 'flick' || kind === 'header' || (kind === 'pass' && p < 0.55);
+    const light = kind === 'push' || kind === 'flick' || kind === 'rainbow' || kind === 'header' || (kind === 'pass' && p < 0.55);
     if (light) {
       if (this.sample('touch', d, gain * (0.4 + 0.5 * p), (kind === 'header' ? 1.25 : 1) * jitter)) {
         if (kind === 'header') this.tone(260, 200, 0.06, gain * 0.15, 'triangle', d);

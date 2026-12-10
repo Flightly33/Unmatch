@@ -62,10 +62,11 @@ there, and **H** in game shows the current keys.
 | Move (camera-relative) | W A S D / arrows | Left stick |
 | Camera / aim | Mouse | Right stick |
 | Shoot (hold to charge) · without the ball: tackle | Left mouse | RT |
+| Curl the shot: hold while charging (A/D pick the side) | Right mouse | RB |
 | Pass (tap) · hold with the ball: lob | Right mouse | RB |
 | Sprint | Left Shift | LT |
-| Jump · with the ball: flick it up | Space | A / Cross |
-| Slide tackle · as keeper: dive | C | B / Circle |
+| Jump · with the ball: flick it up · in the air: Shoot for a jump kick | Space | A / Cross |
+| Slide tackle · with the ball: rainbow flick · as keeper: dive | C | B / Circle |
 | Burst: push the ball ahead, or dash without it | E | X / Square |
 | Ball camera | V | R3 |
 | Pause | Esc | Start |
@@ -78,11 +79,12 @@ there, and **H** in game shows the current keys.
 | Camera / aim | Mouse | Right stick |
 | Sprint | Left Shift | LT |
 | Shoot (hold to charge, release to strike) | Left mouse | RT |
+| Curl the shot (hold while charging) | Right mouse | RB |
 | Pass (tap) / driven pass (hold) | Right mouse | RB |
 | Lob pass | F | LB |
 | Push ball ahead | E | X / Square |
 | Jump / flick the ball up | Space | A / Cross |
-| Slide tackle | C | B / Circle |
+| Slide tackle · with the ball: rainbow flick | C | B / Circle |
 | Standing tackle | Middle mouse (or Shoot near a dribbler) | D-pad up |
 | Defensive stance (hold) | Q | LB |
 | Dive (keeper dive / diving header) | R | Y / Triangle |
@@ -92,9 +94,15 @@ there, and **H** in game shows the current keys.
 | Free Play: ball to feet / cross | B / N | — |
 
 **How the ball works.** Shots go where the crosshair points: hold to add power, then steer
-left or right as you release to curve it. A ball in the air is struck first-time on release.
-The game picks a volley, side volley, header, diving header or bicycle kick from where the
-ball is relative to you. Whoever is deepest in their own box becomes the keeper
+left or right as you release to add a little curve. For a real curler, hold right mouse while
+you charge (the crosshair shows CURVE): the shot swings out and bends back onto the crosshair,
+right to left unless you hold A or D to pick the side. It's a little slower than a straight
+shot. A ball in the air is struck first-time on release. The game picks a volley, side volley,
+header, diving header, bicycle kick or the sideways jump kick from where the ball is relative
+to you: jump (or let the game hop you up) with the ball beside you at hip-to-head height and
+release Shoot. With the ball at your feet, the slide key does a rainbow flick: it rolls the
+ball up your back and over your head to drop a few metres ahead. Turning, even a full
+about-face, swings the ball around you instead of losing it. Whoever is deepest in their own box becomes the keeper
 automatically and gets the gloves and keeper dives. A draw at full time goes to golden goal.
 
 ## Architecture
@@ -222,9 +230,10 @@ changes, and the crowd recording is turned into a seamless loop at runtime. The 
 
 ## Testing
 
-- `npm test` runs 56 tests. 34 are simulation tests covering ball physics (bounce decay, rolling
+- `npm test` runs 65 tests. 41 are simulation tests covering ball physics (bounce decay, rolling
   distance, walls, posts, crossbar, curve, a fuzz test that the ball never leaves the arena),
-  locomotion and stamina, possession, shots, passes, curve, push ball, tackles, slides,
+  locomotion and stamina, possession (including about-faces and sprint reversals), shots,
+  passes, curve and curled shots, push ball, rainbow flick, jump kick, tackles, slides,
   volleys, keeper catches and role changes, match flow and golden goal, determinism, and
   complete bot-vs-bot matches (1v1, 2v2, 5v5, and 3v3 at all three difficulties)
   checked for stuck balls, escapes, NaNs and bots that never shoot or pass. The rest cover:

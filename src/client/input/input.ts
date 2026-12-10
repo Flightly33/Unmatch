@@ -4,7 +4,7 @@
 
 import { BTN, type PlayerInput } from '../../sim';
 import { ACTIONS, ACTION_ORDER, GAMEPAD, type ActionName, type Bindings, type ControlScheme } from './bindings';
-import { SimpleMapper, type InputContext } from './simple';
+import { CurveGate, SimpleMapper, type InputContext } from './simple';
 
 export interface LookDelta {
   yaw: number;
@@ -34,6 +34,8 @@ export class InputManager {
   gamepadConnected = false;
   scheme: ControlScheme = 'simple';
   private readonly simple = new SimpleMapper();
+  private readonly curve = new CurveGate();
+  private prevRaw = 0;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -249,6 +251,8 @@ export class InputManager {
       inp.buttons = 0;
       this.latched = 0;
       this.simple.reset();
+      this.curve.reset();
+      this.prevRaw = 0;
       return;
     }
     let f = this.axis('forward', 'back');
@@ -275,7 +279,9 @@ export class InputManager {
     inp.aimDX = aimD.x;
     inp.aimDY = aimD.y;
     inp.aimDZ = aimD.z;
-    const raw = this.heldBits() | this.latched;
+    const held = this.heldBits() | this.latched;
+    const raw = this.curve.map(held, this.prevRaw);
+    this.prevRaw = held;
     inp.buttons = this.scheme === 'simple' && ctx ? this.simple.map(raw, ctx) : raw;
     this.latched = 0;
   }

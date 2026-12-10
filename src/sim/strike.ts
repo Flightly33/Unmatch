@@ -18,6 +18,8 @@ const IDEAL: Record<Exclude<StrikeType, 'whiff'>, [number, number, number]> = {
   kick: [0.55, 0.12, 0.2],
   volley: [0.6, 0.12, 0.85],
   sideVolley: [0.2, 0.8, 1.0],
+  // Laid out sideways in the air: the kicking foot sweeps across at hip height.
+  jumpKick: [0.15, 0.85, 1.05],
   header: [0.25, 0, 1.78],
   divingHeader: [0.55, 0, 0.6],
   bicycle: [0.15, 0, 1.75],
@@ -40,6 +42,9 @@ function classify(
 ): ZoneHit | null {
   const ar = Math.abs(r);
   const side = r >= 0 ? 1 : -1;
+  // Signature move: in the air with the ball beside you, a sideways jump kick.
+  if (airborne && !diveIntent && h > 0.45 && h <= 1.9 && (ar > 0.62 || (ar > 0.3 && h <= 1.3)) && ar <= 1.35 && f >= -0.5 && f <= 1.0)
+    return { type: 'jumpKick', side };
   if (diveIntent) {
     if (h >= 0.25 && h <= 1.3 && f >= 0.6 && f <= 2.8 && ar <= 1.0) return { type: 'divingHeader', side };
     return null;
@@ -100,14 +105,26 @@ export function startStrike(
       const r = dx * rx + dz * rz;
       let h = path.y[i]! - py;
       let jv = 0;
+      let leap = false;
+      // Grounded player + ball beside them above side-volley height: leap into a jump kick.
+      const ar = Math.abs(r);
+      if (p.onGround && !diveIntent && h > 1.15 && h < 2.4 && ar > 0.35 && ar < 1.35 && f > -0.5 && f < 1.0) {
+        const need = h - 1.05;
+        const v = (need + 0.5 * GRAVITY * tau * tau) / tau;
+        if (v >= 1 && v <= 6.5) {
+          jv = v;
+          h = 1.05;
+          leap = true;
+        }
+      }
       // Grounded player + ball above head height: auto-jump into a header/bicycle.
-      if (p.onGround && h > 2.0 && h < 3.1 && Math.abs(r) < 0.62 && f > -0.5 && f < 0.85) {
+      if (!leap && p.onGround && h > 2.0 && h < 3.1 && Math.abs(r) < 0.62 && f > -0.5 && f < 0.85) {
         const need = h - 1.78;
         jv = (need + 0.5 * GRAVITY * tau * tau) / tau;
         if (jv <= 6.8) h = 1.78;
         else jv = 0;
       }
-      const z = classify(f, r, h, aimBehind, runSpeed, !p.onGround, diveIntent);
+      const z = classify(f, r, h, aimBehind, runSpeed, !p.onGround || leap, diveIntent);
       if (z && tau >= STRIKE.windup[z.type]) {
         hit = z;
         hitT = tau;
@@ -160,7 +177,7 @@ export function startStrike(
   if (hit.type === 'bicycle') {
     faceX = -faceX;
     faceZ = -faceZ;
-  } else if (hit.type === 'sideVolley') {
+  } else if (hit.type === 'sideVolley' || hit.type === 'jumpKick') {
     // Body turns so the ball is on the striking side.
     const tx = bx - ppx;
     const tz = bz - ppz;
@@ -186,7 +203,7 @@ export function startStrike(
   const ffz = faceZ;
   const frx = -ffz;
   const frz = ffx;
-  const side = hit.type === 'sideVolley' ? hit.side : hit.side * 0.5;
+  const side = hit.type === 'sideVolley' || hit.type === 'jumpKick' ? hit.side : hit.side * 0.5;
   const wantX = bx - (ffx * ideal[0] + frx * ideal[1] * side);
   const wantZ = bz - (ffz * ideal[0] + frz * ideal[1] * side);
   let wx = wantX - ppx;
@@ -225,6 +242,7 @@ const STRIKE_KIND: Record<Exclude<StrikeType, 'whiff'>, KickKind> = {
   kick: 'shot',
   volley: 'volley',
   sideVolley: 'volley',
+  jumpKick: 'volley',
   header: 'header',
   divingHeader: 'header',
   bicycle: 'bicycle',
@@ -245,7 +263,7 @@ export function resolveStrike(w: World, p: PlayerState, inp: PlayerInput): void 
   const fz = Math.cos(p.yaw);
   const rx = -fz;
   const rz = fx;
-  const side = type === 'sideVolley' ? p.actionSide : p.actionSide * 0.5;
+  const side = type === 'sideVolley' || type === 'jumpKick' ? p.actionSide : p.actionSide * 0.5;
   const ix = p.pos.x + fx * ideal[0] + rx * ideal[1] * side;
   const iz = p.pos.z + fz * ideal[0] + rz * ideal[1] * side;
   const iy = p.pos.y + ideal[2];
@@ -284,11 +302,12 @@ export function resolveStrike(w: World, p: PlayerState, inp: PlayerInput): void 
     maxPitchDeg: isHead ? 32 : 45,
     spinMul: isHead ? 0.25 : type === 'bicycle' ? 0.5 : 1,
   });
-  if (type === 'bicycle' || type === 'volley') {
+  if (type === 'bicycle' || type === 'volley' || type === 'jumpKick') {
     // Strikes through the ball add topspin.
     const hl = Math.hypot(vel.x, vel.z) || 1;
     spin.x += (vel.z / hl) * 8;
     spin.z += (-vel.x / hl) * 8;
   }
   kickBall(w, p, vel, spin, STRIKE_KIND[type], speed / 40);
+  p.curl = 0;
 }

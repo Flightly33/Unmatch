@@ -87,7 +87,7 @@ export class Hud {
     this.ring.setAttribute('class', 'ring-fg');
     this.ring.setAttribute('stroke-dasharray', `0 ${RING_LEN}`);
     svg.append(bg, this.ring);
-    this.crosshair = h('div', { class: 'crosshair' }, h('div', { class: 'dot' }));
+    this.crosshair = h('div', { class: 'crosshair' }, h('div', { class: 'dot' }), h('div', { class: 'curl-tag' }, 'CURVE'));
     this.crosshair.append(svg);
     this.bannerBig = h('div', { class: 'big' });
     this.bannerSub = h('div', { class: 'sub' });
@@ -152,22 +152,24 @@ export class Hud {
         ? [
             ['Move', `${k('forward')} ${k('left')} ${k('back')} ${k('right')}`],
             ['Shoot / tackle (hold to charge)', k('shoot')],
+            ['Curve the shot (hold while charging)', k('pass')],
             ['Pass (hold with the ball = lob)', k('pass')],
             ['Sprint', k('sprint')],
-            ['Jump / flick', k('jump')],
-            ['Slide tackle / keeper dive', k('slide')],
+            ['Jump / flick · in the air: jump kick', k('jump')],
+            ['Slide / keeper dive · with ball: rainbow', k('slide')],
             ['Burst: push the ball, or dash', k('push')],
             ['Ball camera', k('ballCam')],
           ]
         : [
             ['Move', `${k('forward')} ${k('left')} ${k('back')} ${k('right')}`],
             ['Shoot / tackle (hold)', k('shoot')],
+            ['Curve the shot (hold while charging)', k('pass')],
             ['Pass (hold = driven)', k('pass')],
             ['Lob pass', k('lob')],
             ['Push ball', k('push')],
             ['Jump / flick', k('jump')],
             ['Sprint', k('sprint')],
-            ['Slide tackle', k('slide')],
+            ['Slide tackle · with ball: rainbow flick', k('slide')],
             ['Defensive stance', k('stance')],
             ['Dive', k('dive')],
             ['Dash', k('dash')],
@@ -222,23 +224,23 @@ export class Hud {
     const k = (a: ActionName): string => this.key(a);
     const simple = this.scheme === 'simple';
     const padSimple: Record<string, string> = {
-      ball: 'RT shoot · RB pass (hold: lob) · X burst · A flick',
+      ball: 'RT shoot (+RB: curve) · RB pass · X burst · A flick · B rainbow',
       hold: 'RT punt · RB throw',
       def: 'RT tackle · B slide',
       gkdef: 'B dive · RT tackle',
       gk: 'B dive · RT clear · A jump',
-      free: 'RT volley / header · RB first-time pass · A jump',
+      free: 'RT volley / header · RB first-time pass · A jump (+RT: jump kick)',
     };
     const kbSimple: Record<string, string> = {
-      ball: `${k('shoot')} shoot · ${k('pass')} pass (hold: lob) · ${k('push')} burst · ${k('jump')} flick`,
+      ball: `${k('shoot')} shoot (+${k('pass')}: curve) · ${k('pass')} pass · ${k('push')} burst · ${k('jump')} flick · ${k('slide')} rainbow`,
       hold: `${k('shoot')} punt · ${k('pass')} throw`,
       def: `${k('shoot')} tackle · ${k('slide')} slide`,
       gkdef: `${k('slide')} dive · ${k('shoot')} tackle`,
       gk: `${k('slide')} dive · ${k('shoot')} clear · ${k('jump')} jump`,
-      free: `${k('shoot')} volley / header · ${k('pass')} first-time pass · ${k('jump')} jump`,
+      free: `${k('shoot')} volley / header · ${k('pass')} first-time pass · ${k('jump')} jump (+${k('shoot')}: jump kick)`,
     };
     const pad: Record<string, string> = {
-      ball: 'RT shoot · RB pass · LB lob · X push · A flick',
+      ball: 'RT shoot (+RB: curve) · RB pass · LB lob · X push · A flick · B rainbow',
       hold: 'RT punt · RB throw',
       def: 'RT tackle · B slide · LB stance · D-pad down dash',
       gkdef: 'Y dive · LB stance · RT tackle',
@@ -246,7 +248,7 @@ export class Hud {
       free: 'RT volley / header · RB first-time pass · A jump',
     };
     const kb: Record<string, string> = {
-      ball: `${k('shoot')} shoot · ${k('pass')} pass · ${k('lob')} lob · ${k('push')} push · ${k('jump')} flick`,
+      ball: `${k('shoot')} shoot (+${k('pass')}: curve) · ${k('pass')} pass · ${k('lob')} lob · ${k('push')} push · ${k('jump')} flick · ${k('slide')} rainbow`,
       hold: `${k('shoot')} punt · ${k('pass')} throw`,
       def: `${k('shoot')} tackle · ${k('slide')} slide · ${k('stance')} stance · ${k('dash')} dash`,
       gkdef: `${k('dive')} dive · ${k('stance')} stance · ${k('shoot')} tackle`,
@@ -276,10 +278,11 @@ export class Hud {
       this.ring.setAttribute('stroke-dasharray', `${(c * RING_LEN).toFixed(1)} ${RING_LEN}`);
       this.crosshair.dataset.kind = me.chargeKind;
       this.crosshair.classList.toggle('full', c >= 0.999);
+      this.crosshair.classList.toggle('curl', me.chargeKind === 'shoot' && me.curl > 0);
     } else if (this.crosshair.dataset.kind !== '') {
       this.ring.setAttribute('stroke-dasharray', `0 ${RING_LEN}`);
       this.crosshair.dataset.kind = '';
-      this.crosshair.classList.remove('full');
+      this.crosshair.classList.remove('full', 'curl');
     }
     show(this.crosshair, !!me && (m.phase === 'playing' || m.phase === 'freeplay' || m.phase === 'kickoff'));
 

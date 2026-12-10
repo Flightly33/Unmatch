@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BTN } from '../../src/sim';
-import { LOB_HOLD_TICKS, SimpleMapper, type InputContext } from '../../src/client/input/simple';
+import { CurveGate, LOB_HOLD_TICKS, SimpleMapper, type InputContext } from '../../src/client/input/simple';
 
 const withBall: InputContext = { hasBall: true, holding: false, isGK: false };
 const noBall: InputContext = { hasBall: false, holding: false, isGK: false };
@@ -89,5 +89,35 @@ describe('Simple scheme drives the real sim', () => {
     };
     expect(peak(LOB_HOLD_TICKS + 15)).toBeGreaterThan(1.5);
     expect(peak(2)).toBeLessThan(0.6);
+  });
+});
+
+describe('CurveGate (right mouse while charging a shot)', () => {
+  const S = BTN.SHOOT;
+  const P = BTN.PASS;
+  const C = BTN.CURVE;
+  it('turns Pass into Curve while Shoot is held, and swallows Pass until it is let go', () => {
+    const g = new CurveGate();
+    let prev = 0;
+    const step = (raw: number): number => {
+      const out = g.map(raw, prev);
+      prev = raw;
+      return out;
+    };
+    expect(step(S)).toBe(S);
+    expect(step(S | P)).toBe(S | C);
+    expect(step(S | P)).toBe(S | C);
+    // Shot released first: still curling, no stray pass.
+    expect(step(P)).toBe(C);
+    expect(step(0)).toBe(0);
+    // A normal pass afterwards works.
+    expect(step(P)).toBe(P);
+  });
+
+  it('leaves Pass alone when Shoot is not held', () => {
+    const g = new CurveGate();
+    expect(g.map(P, 0)).toBe(P);
+    // Pressing Shoot while already holding Pass does not start curving.
+    expect(g.map(P | S, P)).toBe(P | S);
   });
 });

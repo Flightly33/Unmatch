@@ -9,7 +9,7 @@
 import { BTN, type Difficulty, type MatchConfig, type PlayerInput, type RosterEntry, type TeamId } from '../sim';
 
 /** Bump whenever the message formats or the simulation's state layout change. */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 export const ROOM_NAME = 'soccer';
 /** Server ticks per snapshot (60 Hz sim -> 30 Hz snapshots). */
 export const SNAPSHOT_EVERY = 2;

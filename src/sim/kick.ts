@@ -8,7 +8,7 @@ import { BALL, CONTROL, GK, PASS, SHOT } from './config';
 import { BallPath, predictBall } from './predict';
 import { registerTouch, releaseBall } from './possession';
 import { rngGauss } from './rng';
-import { groundPassSpeed, lobSpeed, solveLaunch } from './solve';
+import { compensateCurl, groundPassSpeed, lobSpeed, solveLaunch } from './solve';
 import type { KickKind, PlayerInput, PlayerState, World } from './types';
 import { clamp, lerp, type Vec3 } from './vec';
 
@@ -138,21 +138,26 @@ export function shotVelocity(
   const along = p.vel.x * dx + p.vel.z * dz;
   speed += Math.max(0, along) * SHOT.momentumFactor + o.bonusSpeed;
   speed = Math.min(SHOT.maxTotal, speed);
+  if (p.curl > 0) speed *= SHOT.curlPace;
 
   // Spin from movement input relative to the shot direction.
   const rx = -dz; // right vector
   const rz = dx;
   const lateral = clamp(inp.moveX * rx + inp.moveZ * rz, -1, 1);
   const forward = clamp(inp.moveX * dx + inp.moveZ * dz, -1, 1);
-  const curve = Math.abs(lateral) > 0.25 ? lateral : 0;
+  // Curve held: a full curl. A/D pick the side; untouched it bends right to left, the way an
+  // inside-of-the-right-foot shot does. Otherwise steering adds a lighter curve.
+  const curled = p.curl > 0;
+  const curve = curled ? (Math.abs(lateral) > 0.25 ? Math.sign(lateral) : -1) : Math.abs(lateral) > 0.25 ? lateral : 0;
   const top = Math.abs(forward) > 0.25 ? forward : 0;
-  const curveSpin = SHOT.curveSpin * o.spinMul;
+  const curveSpin = (curled ? SHOT.curlSpin : SHOT.curveSpin) * o.spinMul;
   const liftSpin = SHOT.liftSpin * o.spinMul;
   outSpin.x = dz * top * liftSpin;
   outSpin.y = -curve * curveSpin;
   outSpin.z = -dx * top * liftSpin;
 
   solveLaunch(b.pos, target, speed, outSpin, o.minPitchDeg * DEG, o.maxPitchDeg * DEG, outVel);
+  if (curled) compensateCurl(b.pos, target, outSpin, outVel);
 
   // Precision: power and off-balance strikes spread.
   const perp = Math.abs(p.vel.x * rx + p.vel.z * rz);

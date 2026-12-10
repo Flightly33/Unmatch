@@ -19,7 +19,10 @@ describe('AI plays complete matches', () => {
       let completed = 0;
       let passes = 0;
       let goals = 0;
-      for (const seed of [11, 12]) {
+      // 5v5 is crowded and low-scoring (well under a goal per 3-minute game), so "someone
+      // scores" needs more games to be a fair check rather than a coin flip.
+      const seeds = n >= 5 ? [11, 12, 13, 14, 15, 16] : [11, 12];
+      for (const seed of seeds) {
         const r = runHeadless(n, d, 3, seed);
         expect(r.nan).toBe(false);
         expect(r.maxOutside).toBeLessThanOrEqual(0.01);

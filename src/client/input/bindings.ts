@@ -37,7 +37,7 @@ export const ACTIONS: Record<ActionName, ActionInfo> = {
   sprint: { label: 'Sprint', help: 'Hold. Drains stamina; turning is wider at full speed', bit: BTN.SPRINT },
   shoot: {
     label: 'Shoot / tackle',
-    help: 'Hold to charge, release to shoot at the crosshair. Steer while releasing to curve it. Without the ball: volley/header when it arrives, or a standing tackle on a nearby opponent',
+    help: 'Hold to charge, release to shoot at the crosshair. Hold Pass (right mouse) while charging to curl it: A/D pick the side, otherwise it bends right to left. In the air with the ball beside you: sideways jump kick. Without the ball: volley/header when it arrives, or a standing tackle on a nearby opponent',
     bit: BTN.SHOOT,
   },
   pass: {
@@ -48,7 +48,7 @@ export const ACTIONS: Record<ActionName, ActionInfo> = {
   lob: { label: 'Lob pass', help: 'Hold and release for a lofted pass over defenders', bit: BTN.LOB },
   push: { label: 'Push ball', help: 'Knock the ball ahead and burst after it', bit: BTN.PUSH },
   jump: { label: 'Jump / flick', help: 'Jump for headers. With the ball: flick it up over a defender', bit: BTN.JUMP },
-  slide: { label: 'Slide tackle', help: 'Momentum slide. Big reward, long recovery if you miss', bit: BTN.SLIDE },
+  slide: { label: 'Slide tackle', help: 'Momentum slide. Big reward, long recovery if you miss. With the ball: rainbow flick over your head', bit: BTN.SLIDE },
   stance: { label: 'Defensive stance', help: 'Hold: lower, quicker side-steps, bigger tackle reach', bit: BTN.STANCE },
   dive: { label: 'Dive', help: 'Goalkeeper: dive toward the crosshair. Outfield: diving header/block', bit: BTN.DIVE },
   dash: { label: 'Dash', help: 'Short burst in your move direction (cooldown)', bit: BTN.DASH },
@@ -77,9 +77,9 @@ export const SIMPLE_ACTIONS: readonly ActionName[] = [
 
 /** Label/help overrides for actions whose meaning widens in the Simple scheme. */
 export const SIMPLE_INFO: Partial<Record<ActionName, { label: string; help: string }>> = {
-  shoot: { label: 'Shoot / tackle', help: 'Hold to charge, release to shoot at the crosshair. Without the ball: volley, header, or tackle a nearby opponent' },
+  shoot: { label: 'Shoot / tackle', help: 'Hold to charge, release to shoot at the crosshair. Hold right mouse too to curl it (A/D pick the side). Jump, then shoot a ball beside you for a sideways jump kick. Without the ball: volley, header, or tackle' },
   pass: { label: 'Pass / lob', help: 'Tap to pass toward the crosshair (snaps to a teammate). Hold with the ball at your feet to lob' },
-  slide: { label: 'Slide / dive', help: 'Slide tackle. As the goalkeeper: dive toward the crosshair' },
+  slide: { label: 'Slide / rainbow', help: 'Slide tackle. With the ball: rainbow flick over your head. As the goalkeeper: dive toward the crosshair' },
   push: { label: 'Burst', help: 'With the ball: knock it ahead and chase it. Without: a quick dash' },
 };
 
@@ -158,10 +158,10 @@ export const GAMEPAD_GUIDE_SIMPLE: [string, string][] = [
   ['Left stick', 'Move'],
   ['Right stick', 'Camera / aim'],
   ['RT', 'Shoot (hold to charge) / tackle'],
-  ['RB', 'Pass (hold with the ball to lob)'],
+  ['RB', 'Pass (hold with the ball to lob) · while charging RT: curve'],
   ['LT', 'Sprint'],
   ['A / Cross', 'Jump / flick'],
-  ['B / Circle', 'Slide tackle / keeper dive'],
+  ['B / Circle', 'Slide tackle / keeper dive · with the ball: rainbow flick'],
   ['X / Square', 'Burst: push the ball ahead, or dash'],
   ['R3', 'Ball camera'],
   ['Start', 'Pause'],
@@ -171,11 +171,11 @@ export const GAMEPAD_GUIDE: [string, string][] = [
   ['Left stick', 'Move'],
   ['Right stick', 'Camera / aim'],
   ['RT', 'Shoot (hold to charge) / tackle'],
-  ['RB', 'Pass (hold for driven pass)'],
+  ['RB', 'Pass (hold for driven pass) · while charging RT: curve'],
   ['LB', 'Lob pass with the ball, defensive stance without it'],
   ['LT', 'Sprint'],
   ['A / Cross', 'Jump / flick'],
-  ['B / Circle', 'Slide tackle'],
+  ['B / Circle', 'Slide tackle · with the ball: rainbow flick'],
   ['X / Square', 'Push ball'],
   ['Y / Triangle', 'Dive'],
   ['D-pad down', 'Dash'],
