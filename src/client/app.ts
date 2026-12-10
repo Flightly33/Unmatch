@@ -1,0 +1,567 @@
+// Application shell: owns renderer, input, audio, menus and the active session; runs the
+// frame loop (fixed-step sim + interpolated rendering); turns sim events into sound,
+// particles, camera work and HUD banners; handles pause, results and the attract-mode
+// match playing behind the main menu.
+
+import * as THREE from 'three';
+import { attackSign, DT, type SimEvent, type World } from '../sim';
+import { AudioEngine } from './audio/audio';
+import { BRAND } from './branding';
+import { GameSession, SNAP_STRIDE, type SessionOptions } from './game/session';
+import { InputManager } from './input/input';
+import { BallView } from './render/ballView';
+import { CameraRig } from './render/cameraRig';
+import { Effects } from './render/effects';
+import { PlayerView } from './render/playerView';
+import { Renderer } from './render/renderer';
+import { Stadium } from './render/stadium';
+import { saveSettings, type Settings } from './settings';
+import { Hud, type ScreenPoint } from './ui/hud';
+import { Menu, type MatchSetup } from './ui/menu';
+
+type AppState = 'menu' | 'playing' | 'paused' | 'results';
+
+const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
+function lerpAngle(a: number, b: number, t: number): number {
+  let d = b - a;
+  d = Math.atan2(Math.sin(d), Math.cos(d));
+  return a + d * t;
+}
+
+export class App {
+  readonly renderer: Renderer;
+  readonly input: InputManager;
+  readonly audio = new AudioEngine();
+  readonly camRig: CameraRig;
+  readonly hud: Hud;
+  readonly menu: Menu;
+  private readonly effects = new Effects();
+  private readonly ballView = new BallView();
+  private stadium: Stadium | null = null;
+  private stadiumKey = '';
+  private views: PlayerView[] = [];
+  session: GameSession | null = null;
+  private lastOpts: SessionOptions | null = null;
+  state: AppState = 'menu';
+  private readonly events: SimEvent[] = [];
+  private lastFrame = performance.now();
+  private time = 0;
+  private fps = 60;
+  private excitement = 0;
+  private goalBoost = 0;
+  private slowMoT = 0;
+  private endedAt = -1;
+  private readonly clickToPlay: HTMLElement;
+  private readonly aimO = new THREE.Vector3();
+  private readonly aimD = new THREE.Vector3();
+  private readonly projV = new THREE.Vector3();
+  private readonly camFwd = new THREE.Vector3();
+  private lastPhase = '';
+  /** Debug: keep rendering/animating but stop advancing the sim (pose inspection). */
+  debugFreeze = false;
+  /** Test hook: overrides the human's input when set (used by automated browser tests). */
+  testInput: ((inp: import('../sim').PlayerInput, w: World) => void) | null = null;
+
+  constructor(
+    canvas: HTMLCanvasElement,
+    uiRoot: HTMLElement,
+    private settings: Settings,
+  ) {
+    this.renderer = new Renderer(canvas);
+    this.renderer.applySettings(settings);
+    this.camRig = new CameraRig(this.renderer.camera);
+    this.input = new InputManager(canvas, settings.bindings);
+    this.hud = new Hud(uiRoot, settings.bindings);
+    this.hud.setVisible(false);
+    this.menu = new Menu(
+      uiRoot,
+      settings,
+      {
+        startMatch: (s) => this.startMatch(s),
+        startFreeplay: (k) => this.startFreeplay(k),
+        resume: () => this.resume(),
+        restart: () => this.restart(),
+        quitToMenu: () => this.toMenu(),
+        settingsChanged: (s) => this.applySettings(s),
+        ui: (k) => {
+          this.audio.unlock();
+          this.audio.ui(k);
+        },
+      },
+      this.input,
+    );
+    this.clickToPlay = document.createElement('div');
+    this.clickToPlay.className = 'click-to-play';
+    this.clickToPlay.innerHTML = '<div><b>Click to play</b><span>Mouse controls the camera · Esc pauses</span></div>';
+    this.clickToPlay.addEventListener('click', () => {
+      this.audio.unlock();
+      this.input.requestPointerLock();
+    });
+    uiRoot.append(this.clickToPlay);
+    this.clickToPlay.style.display = 'none';
+
+    this.renderer.scene.add(this.ballView.group, this.effects.points);
+    this.applySettings(settings, false);
+
+    window.addEventListener('resize', () => {
+      this.renderer.resize();
+      this.effects.setViewportHeight(this.renderer.size.height);
+    });
+    this.effects.setViewportHeight(this.renderer.size.height);
+    document.addEventListener('pointerlockchange', () => {
+      if (!this.input.pointerLocked && this.state === 'playing' && this.input.enabled) this.pause();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && this.state === 'playing') this.pause();
+    });
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      this.fatal('The graphics context was lost. Reload the page to continue.');
+    });
+    // Any first interaction unlocks audio.
+    window.addEventListener('pointerdown', () => this.audio.unlock(), { once: true });
+    window.addEventListener('keydown', () => this.audio.unlock(), { once: true });
+  }
+
+  // ---------------------------------------------------------------------------------------
+  // Lifecycle
+
+  /** Bots-only match behind the main menu. */
+  startAttract(): void {
+    this.loadSession({ mode: 'match', teamSize: 3, difficulty: 'pro', duration: 600, freeplayKeeper: false, spectate: true, playerName: '' });
+    this.camRig.setMode('broadcast');
+    this.state = 'menu';
+    this.hud.setVisible(false);
+    this.input.enabled = false;
+    this.menu.show('main');
+  }
+
+  private loadSession(opts: SessionOptions): void {
+    this.session = new GameSession(opts);
+    const w = this.session.world;
+    const key = `${w.config.teamSize}|${this.settings.quality}`;
+    if (key !== this.stadiumKey) {
+      this.stadium?.dispose();
+      this.stadium = new Stadium(w.arena, this.renderer.quality, this.renderer.scene);
+      this.renderer.scene.add(this.stadium.group);
+      this.stadiumKey = key;
+    }
+    for (const v of this.views) v.dispose();
+    this.views = w.players.map((p) => {
+      const v = new PlayerView(p, BRAND.teams[p.team], p.id === this.session!.humanId);
+      this.renderer.scene.add(v.object);
+      return v;
+    });
+    this.ballView.setShadowMode(this.renderer.quality.shadows);
+    this.ballView.resetTrail();
+    this.endedAt = -1;
+    this.goalBoost = 0;
+    this.slowMoT = 0;
+    this.lastPhase = '';
+    this.hud.clearBanners();
+    this.renderer.warmup();
+  }
+
+  private beginPlay(opts: SessionOptions): void {
+    this.audio.unlock();
+    this.audio.startCrowd();
+    this.lastOpts = opts;
+    this.loadSession(opts);
+    const w = this.session!.world;
+    const me = w.players[this.session!.humanId];
+    this.camRig.setMode('follow');
+    this.camRig.ballCam = this.settings.ballCamDefault;
+    this.camRig.faceYaw(me && attackSign(me.team) < 0 ? Math.PI : 0);
+    this.state = 'playing';
+    this.menu.show('none');
+    this.hud.setVisible(true);
+    this.input.enabled = true;
+    this.input.requestPointerLock();
+    if (opts.mode === 'freeplay') this.hud.banner('FREE PLAY', 'B ball · N cross · H controls', 'info', 2200);
+  }
+
+  startMatch(s: MatchSetup): void {
+    this.beginPlay({ mode: 'match', teamSize: s.teamSize, difficulty: s.difficulty, duration: s.duration, freeplayKeeper: false, playerName: this.settings.playerName });
+  }
+
+  startFreeplay(keeper: boolean): void {
+    this.beginPlay({ mode: 'freeplay', teamSize: 3, difficulty: 'pro', duration: 0, freeplayKeeper: keeper, playerName: this.settings.playerName });
+  }
+
+  restart(): void {
+    if (this.lastOpts) this.beginPlay({ ...this.lastOpts, seed: undefined, playerName: this.settings.playerName });
+  }
+
+  pause(): void {
+    if (this.state !== 'playing') return;
+    this.state = 'paused';
+    this.input.enabled = false;
+    this.input.exitPointerLock();
+    this.menu.show('pause');
+  }
+
+  resume(): void {
+    if (this.state !== 'paused') return;
+    this.state = 'playing';
+    this.menu.show('none');
+    this.input.enabled = true;
+    this.input.requestPointerLock();
+  }
+
+  toMenu(): void {
+    this.input.exitPointerLock();
+    this.startAttract();
+  }
+
+  private showResults(): void {
+    if (!this.session) return;
+    this.state = 'results';
+    this.input.enabled = false;
+    this.input.exitPointerLock();
+    this.hud.setVisible(false);
+    this.menu.showResults(this.session.world, this.session.humanId);
+  }
+
+  applySettings(s: Settings, persist = true): void {
+    const qualityChanged = s.quality !== this.settings.quality;
+    this.settings = s;
+    if (persist) saveSettings(s);
+    this.renderer.applySettings(s);
+    this.input.setBindings(s.bindings);
+    this.input.mouseSensitivity = s.mouseSensitivity;
+    this.input.padSensitivity = s.gamepadSensitivity;
+    this.input.invertY = s.invertY;
+    this.camRig.distance = s.cameraDistance;
+    this.camRig.baseFov = s.fov;
+    this.audio.setVolumes(s.masterVolume, s.sfxVolume, s.crowdVolume);
+    this.hud.setBindings(s.bindings);
+    this.menu.updateSettings(s);
+    if (qualityChanged && this.session) {
+      // Shadows / crowd density are baked into the stadium build.
+      this.stadiumKey = '';
+      const w = this.session.world;
+      this.stadium?.dispose();
+      this.stadium = new Stadium(w.arena, this.renderer.quality, this.renderer.scene);
+      this.renderer.scene.add(this.stadium.group);
+      this.stadiumKey = `${w.config.teamSize}|${s.quality}`;
+      this.ballView.setShadowMode(this.renderer.quality.shadows);
+    }
+  }
+
+  fatal(msg: string): void {
+    const el = document.getElementById('fatal');
+    if (el) {
+      el.querySelector('p')!.textContent = msg;
+      el.style.display = 'flex';
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------
+  // Frame loop
+
+  start(): void {
+    const loop = (): void => {
+      requestAnimationFrame(loop);
+      this.frame();
+    };
+    requestAnimationFrame(loop);
+  }
+
+  private frame(): void {
+    const now = performance.now();
+    const dtReal = Math.min(0.1, (now - this.lastFrame) / 1000);
+    this.lastFrame = now;
+    this.time += dtReal;
+    this.fps += (1 / Math.max(1e-3, dtReal) - this.fps) * 0.05;
+    this.renderer.adapt(dtReal * 1000);
+
+    const s = this.session;
+    if (!s) {
+      this.renderer.render();
+      return;
+    }
+    const w = s.world;
+    const playing = this.state === 'playing';
+
+    // One-shot inputs.
+    if (this.input.consume('pause')) {
+      if (this.state === 'playing') this.pause();
+      else if (this.state === 'paused' && this.menu.current === 'pause') this.resume();
+    }
+    if (this.input.consume('ballCam')) this.camRig.ballCam = !this.camRig.ballCam;
+    if (this.input.consume('toggleHelp')) this.hud.helpVisible = !this.hud.helpVisible;
+    if (s.opts.mode === 'freeplay' && playing) {
+      if (this.input.consume('practiceBall')) s.practiceBall();
+      if (this.input.consume('practiceCross')) s.practiceCross();
+    } else {
+      this.input.consume('practiceBall');
+      this.input.consume('practiceCross');
+    }
+
+    const look = this.input.poll(dtReal);
+    if (playing && this.camRig.mode === 'follow') this.camRig.look(look.yaw, look.pitch);
+
+    // Slow motion right after a goal.
+    if (this.slowMoT > 0) {
+      this.slowMoT -= dtReal;
+      s.timeScale = this.slowMoT > 0 ? 0.35 : 1;
+    }
+
+    // Simulate.
+    let alpha = 1;
+    const simulate = this.state === 'playing' || this.state === 'menu';
+    if (simulate && !this.debugFreeze) {
+      alpha = s.update(dtReal, (inp) => {
+        this.camRig.aimRay(this.aimO, this.aimD);
+        this.input.fill(inp, this.camRig.forwardYaw, this.aimO, this.aimD);
+        if (this.testInput) this.testInput(inp, w);
+      });
+      s.drainEvents(this.events);
+      this.handleEvents(this.events);
+      if (s.ballTeleported) this.ballView.resetTrail();
+    }
+    this.handlePhase(w);
+
+    // Interpolated render state.
+    const me = s.humanId >= 0 ? w.players[s.humanId] : undefined;
+    const ctx = {
+      ballX: lerp(s.prevBall[0]!, s.curBall[0]!, alpha),
+      ballY: lerp(s.prevBall[1]!, s.curBall[1]!, alpha),
+      ballZ: lerp(s.prevBall[2]!, s.curBall[2]!, alpha),
+      hasBall: false,
+      holding: false,
+      dt: simulate ? dtReal * s.timeScale : 0,
+      tOffset: alpha * DT,
+      time: this.time,
+    };
+    for (const p of w.players) {
+      const o = p.id * SNAP_STRIDE;
+      const x = lerp(s.prev[o]!, s.cur[o]!, alpha);
+      const y = lerp(s.prev[o + 1]!, s.cur[o + 1]!, alpha);
+      const z = lerp(s.prev[o + 2]!, s.cur[o + 2]!, alpha);
+      const yaw = lerpAngle(s.prev[o + 3]!, s.cur[o + 3]!, alpha);
+      ctx.hasBall = w.ball.owner === p.id;
+      ctx.holding = ctx.hasBall && w.ball.held;
+      this.views[p.id]!.update(p, ctx, x, y, z, yaw, ctx.hasBall);
+    }
+    const b = w.ball;
+    this.ballView.update(ctx.ballX, ctx.ballY, ctx.ballZ, b.spin.x, b.spin.y, b.spin.z, Math.hypot(b.vel.x, b.vel.y, b.vel.z), ctx.dt, b.held);
+
+    // Camera.
+    let camTarget = { x: 0, y: 0, z: 0 };
+    if (me) {
+      const o = me.id * SNAP_STRIDE;
+      camTarget = { x: lerp(s.prev[o]!, s.cur[o]!, alpha), y: lerp(s.prev[o + 1]!, s.cur[o + 1]!, alpha), z: lerp(s.prev[o + 2]!, s.cur[o + 2]!, alpha) };
+    }
+    let orbitTarget: { x: number; y: number; z: number } | undefined;
+    if (this.camRig.mode === 'orbit') {
+      const g = w.match.lastGoal;
+      const sc = g && g.scorer >= 0 ? w.players[g.scorer] : undefined;
+      orbitTarget = sc ? sc.pos : w.match.phase === 'ended' ? { x: 0, y: 0, z: 0 } : b.pos;
+    }
+    this.camRig.update(dtReal, w.arena, camTarget, { x: ctx.ballX, y: ctx.ballY, z: ctx.ballZ }, {
+      hasBall: !!me && b.owner === me.id,
+      sprinting: !!me && me.sprinting && Math.hypot(me.vel.x, me.vel.z) > 6,
+      shakeEnabled: this.settings.cameraShake,
+      orbitTarget,
+    });
+
+    // Atmosphere.
+    this.updateExcitement(w, dtReal);
+    this.stadium?.update(dtReal, this.time, this.excitement);
+    this.effects.update(ctx.dt);
+    this.audio.setListener({ x: this.renderer.camera.position.x, z: this.renderer.camera.position.z, yaw: this.camRig.forwardYaw });
+    this.audio.updateCrowd(this.excitement, dtReal, this.state !== 'menu');
+
+    // HUD.
+    const showClickToPlay = this.state === 'playing' && !this.input.pointerLocked && !this.testInput;
+    if ((this.clickToPlay.style.display !== 'none') !== showClickToPlay) this.clickToPlay.style.display = showClickToPlay ? 'flex' : 'none';
+    if (this.state === 'playing' || this.state === 'paused') {
+      const { width, height } = this.renderer.size;
+      this.hud.update(
+        {
+          world: w,
+          humanId: s.humanId,
+          fps: this.fps,
+          showFps: this.settings.showFps,
+          nameTags: this.settings.nameTags,
+          project: (x, y, z) => this.project(x, y, z, width, height),
+          width,
+          height,
+          freeplay: s.opts.mode === 'freeplay',
+          ballCam: this.camRig.ballCam,
+          gamepad: this.input.gamepadConnected,
+        },
+        now,
+      );
+    }
+
+    this.renderer.render();
+  }
+
+  private project(x: number, y: number, z: number, width: number, height: number): ScreenPoint {
+    const cam = this.renderer.camera;
+    this.projV.set(x, y, z);
+    cam.getWorldDirection(this.camFwd);
+    const front = this.projV.clone().sub(cam.position).dot(this.camFwd) > 0.1;
+    this.projV.project(cam);
+    return { x: (this.projV.x * 0.5 + 0.5) * width, y: (-this.projV.y * 0.5 + 0.5) * height, front };
+  }
+
+  private handlePhase(w: World): void {
+    const ph = w.match.phase;
+    if (ph !== this.lastPhase) {
+      const prev = this.lastPhase;
+      this.lastPhase = ph;
+      const s = this.session!;
+      const me = s.humanId >= 0 ? w.players[s.humanId] : undefined;
+      if (ph === 'kickoff') {
+        if (this.state === 'playing' || this.state === 'menu') {
+          if (me) {
+            this.camRig.setMode('follow');
+            this.camRig.faceYaw(attackSign(me.team) < 0 ? Math.PI : 0);
+          }
+          if (prev === '' && this.state === 'playing') this.hud.banner('KICK OFF', `${BRAND.teams[0].name} vs ${BRAND.teams[1].name}`, 'info', 1400);
+        }
+      } else if (ph === 'goal') {
+        this.camRig.setMode('orbit');
+      } else if (ph === 'ended') {
+        this.endedAt = this.time;
+        this.camRig.setMode('orbit');
+        if (this.state === 'playing') {
+          const winner = w.match.winner;
+          const mine = me ? me.team : 0;
+          this.hud.banner('FULL TIME', winner === -1 ? 'Draw' : winner === mine ? 'You win!' : 'You lose', 'info', 2400);
+        }
+      } else if (ph === 'playing' && me && this.state !== 'menu') {
+        this.camRig.setMode('follow');
+      }
+      if (this.state === 'menu' && ph !== 'ended') this.camRig.setMode('broadcast');
+    }
+    if (ph === 'ended' && this.endedAt >= 0) {
+      if (this.state === 'menu') {
+        // Attract mode loops forever.
+        if (this.time - this.endedAt > 3) this.startAttractQuiet();
+      } else if (this.state === 'playing' && this.time - this.endedAt > 2.8) {
+        this.showResults();
+      }
+    }
+  }
+
+  private startAttractQuiet(): void {
+    const menuScreen = this.menu.current;
+    this.loadSession({ mode: 'match', teamSize: 3, difficulty: 'pro', duration: 600, freeplayKeeper: false, spectate: true, playerName: '' });
+    this.camRig.setMode('broadcast');
+    if (menuScreen === 'none') this.menu.show('main');
+  }
+
+  private updateExcitement(w: World, dt: number): void {
+    const b = w.ball;
+    const a = w.arena;
+    const goalDist = a.halfL - Math.abs(b.pos.z);
+    const near = Math.max(0, 1 - goalDist / 14) * (Math.abs(b.pos.x) < a.boxHalfW + 4 ? 1 : 0.4);
+    const speed = Math.min(1, Math.hypot(b.vel.x, b.vel.y, b.vel.z) / 28);
+    this.goalBoost = Math.max(0, this.goalBoost - dt * 0.35);
+    const shot = b.shotOnTarget ? 0.35 : 0;
+    const target = Math.min(1, near * 0.55 + speed * 0.25 + shot + this.goalBoost);
+    this.excitement += (target - this.excitement) * Math.min(1, dt * 3);
+  }
+
+  private handleEvents(events: SimEvent[]): void {
+    const s = this.session!;
+    const w = s.world;
+    const inMenu = this.state === 'menu';
+    for (const e of events) {
+      switch (e.type) {
+        case 'kick': {
+          if (!inMenu) this.audio.kick(e.x, e.z, e.power, e.kind);
+          if (e.y < 0.5 && e.power > 0.3) this.effects.turf(e.x, e.z, e.power);
+          if (e.player === s.humanId && (e.kind === 'shot' || e.kind === 'volley' || e.kind === 'bicycle')) this.camRig.shake(0.03 + e.power * 0.05);
+          break;
+        }
+        case 'bounce':
+          if (!inMenu) this.audio.bounce(e.x, e.z, e.speed, e.surface);
+          if (e.surface === 'post' && e.speed > 6) {
+            this.effects.sparks(e.x, e.y, e.z);
+            if (!inMenu) this.hud.banner('POST!', '', 'save', 900);
+          }
+          break;
+        case 'netHit':
+          this.stadium?.netHit(e.goal, e.x, e.y, e.speed);
+          break;
+        case 'tackle':
+          if (!inMenu && e.success) this.audio.thud(w.players[e.player]!.pos.x, w.players[e.player]!.pos.z, 0.7);
+          break;
+        case 'slide': {
+          const p = w.players[e.player]!;
+          if (!inMenu) this.audio.scrape(p.pos.x, p.pos.z);
+          this.effects.turf(p.pos.x, p.pos.z, 0.6);
+          break;
+        }
+        case 'knockdown': {
+          const p = w.players[e.player]!;
+          if (!inMenu) this.audio.thud(p.pos.x, p.pos.z, 1);
+          if (e.player === s.humanId) this.camRig.shake(0.08);
+          break;
+        }
+        case 'bump':
+          if (!inMenu && e.speed > 4) this.audio.thud(w.players[e.a]!.pos.x, w.players[e.a]!.pos.z, Math.min(1, e.speed / 9));
+          break;
+        case 'dive':
+        case 'dash': {
+          const p = w.players[e.player]!;
+          if (!inMenu) this.audio.whoosh(p.pos.x, p.pos.z);
+          break;
+        }
+        case 'land': {
+          const p = w.players[e.player]!;
+          if (e.speed > 4) this.effects.turf(p.pos.x, p.pos.z, 0.25);
+          break;
+        }
+        case 'save':
+          if (!inMenu) {
+            const p = w.players[e.player]!;
+            this.hud.banner(e.kind === 'catch' ? 'SAVE!' : 'PARRIED!', p.name, 'save', 1100);
+            this.goalBoost = Math.max(this.goalBoost, 0.4);
+            this.audio.roar(0.45);
+          }
+          break;
+        case 'goal': {
+          const g = e.info;
+          const scorer = g.scorer >= 0 ? w.players[g.scorer] : undefined;
+          const assist = g.assist >= 0 ? w.players[g.assist] : undefined;
+          const team = BRAND.teams[g.team];
+          const gz = g.team === 0 ? w.arena.halfL : -w.arena.halfL;
+          this.effects.confetti(0, 3, gz * 0.92, [team.primary, team.secondary, '#ffffff', team.ui]);
+          this.goalBoost = 1;
+          if (!inMenu) {
+            const sub = g.ownGoal
+              ? `Own goal${scorer ? ' · ' + scorer.name : ''}`
+              : `${scorer ? scorer.name : team.name}${assist ? ' · assist ' + assist.name : ''} · ${g.speed.toFixed(0)} m/s`;
+            this.hud.banner('GOAL!', sub, `goal t${g.team}`, 2600);
+            const me = s.humanId >= 0 ? w.players[s.humanId] : undefined;
+            if (me && g.team !== me.team && s.opts.mode === 'match') this.audio.groan();
+            this.audio.roar(1);
+            if (s.opts.mode === 'match') this.slowMoT = 0.9;
+          }
+          break;
+        }
+        case 'whistle':
+          if (!inMenu) this.audio.whistle(e.kind === 'end' ? 'triple' : e.kind === 'goal' ? 'long' : 'short');
+          if (!inMenu && e.kind === 'kickoff') this.hud.banner('GO!', '', 'count go', 700);
+          if (!inMenu && e.kind === 'overtime') this.hud.banner('GOLDEN GOAL', 'Next goal wins', 'info', 2200);
+          break;
+        case 'countdown':
+          if (!inMenu) {
+            this.audio.beep(false);
+            this.hud.banner(String(e.n), '', 'count', 850);
+          }
+          break;
+        case 'whiff':
+          break;
+        default:
+          break;
+      }
+    }
+  }
+}

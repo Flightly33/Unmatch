@@ -1,0 +1,455 @@
+// Menu screens: main menu, bot-match and free-play setup, controls guide, settings (with
+// key rebinding), pause and results. Every button leads to a working screen or action.
+
+import type { Difficulty, PlayerStats, World } from '../../sim';
+import { BRAND } from '../branding';
+import {
+  ACTIONS,
+  ACTION_ORDER,
+  DEFAULT_BINDINGS,
+  GAMEPAD_GUIDE,
+  RESERVED_CODES,
+  codeLabel,
+  type ActionName,
+} from '../input/bindings';
+import type { InputManager } from '../input/input';
+import type { QualityPreset, Settings } from '../settings';
+import { h, show } from './dom';
+
+export interface MatchSetup {
+  teamSize: number;
+  difficulty: Difficulty;
+  duration: number;
+}
+
+export interface MenuCallbacks {
+  startMatch(setup: MatchSetup): void;
+  startFreeplay(keeper: boolean): void;
+  resume(): void;
+  restart(): void;
+  quitToMenu(): void;
+  settingsChanged(s: Settings): void;
+  ui(kind: 'hover' | 'click' | 'back'): void;
+}
+
+type Screen = 'main' | 'bot' | 'freeplay' | 'controls' | 'settings' | 'pause' | 'results' | 'none';
+
+const DIFF_LABEL: Record<Difficulty, string> = { rookie: 'Rookie', pro: 'Pro', elite: 'Elite' };
+
+export class Menu {
+  readonly root: HTMLElement;
+  private screen: Screen = 'none';
+  private returnTo: Screen = 'main';
+  private setup: MatchSetup = { teamSize: 3, difficulty: 'pro', duration: 300 };
+  private keeper = true;
+  private settingsTab: 'gameplay' | 'graphics' | 'audio' | 'controls' = 'gameplay';
+  private lastResults: { world: World; humanId: number } | null = null;
+
+  constructor(
+    parent: HTMLElement,
+    private settings: Settings,
+    private readonly cb: MenuCallbacks,
+    private readonly input: InputManager,
+  ) {
+    this.root = h('div', { id: 'menu' });
+    parent.append(this.root);
+    // Hover sound for any button.
+    this.root.addEventListener('pointerover', (e) => {
+      const t = e.target as HTMLElement;
+      if (t.closest('button') && !(e.relatedTarget as HTMLElement | null)?.closest?.('button')) this.cb.ui('hover');
+    });
+  }
+
+  get current(): Screen {
+    return this.screen;
+  }
+
+  get visible(): boolean {
+    return this.screen !== 'none';
+  }
+
+  updateSettings(s: Settings): void {
+    this.settings = s;
+  }
+
+  show(screen: Screen): void {
+    this.screen = screen;
+    this.root.replaceChildren();
+    this.root.className = screen === 'none' ? '' : `screen-${screen}`;
+    show(this.root, screen !== 'none');
+    if (screen === 'none') return;
+    const panel = this.build(screen);
+    this.root.append(panel);
+    const first = panel.querySelector<HTMLElement>('button.primary, button');
+    first?.focus({ preventScroll: true });
+  }
+
+  private btn(label: string, onClick: () => void, cls = '', sub?: string): HTMLButtonElement {
+    return h(
+      'button',
+      {
+        class: `btn ${cls}`,
+        onclick: () => {
+          this.cb.ui(cls.includes('back') ? 'back' : 'click');
+          onClick();
+        },
+      },
+      h('span', { class: 'label' }, label),
+      sub ? h('span', { class: 'sub' }, sub) : null,
+    );
+  }
+
+  private segmented<T extends string | number>(
+    options: [T, string][],
+    value: T,
+    onChange: (v: T) => void,
+  ): HTMLElement {
+    const wrap = h('div', { class: 'seg' });
+    for (const [v, label] of options) {
+      const b = h('button', { class: v === value ? 'on' : '' }, label);
+      b.addEventListener('click', () => {
+        this.cb.ui('click');
+        onChange(v);
+        for (const c of Array.from(wrap.children)) c.classList.remove('on');
+        b.classList.add('on');
+      });
+      wrap.append(b);
+    }
+    return wrap;
+  }
+
+  private build(screen: Screen): HTMLElement {
+    switch (screen) {
+      case 'main':
+        return this.mainScreen();
+      case 'bot':
+        return this.botScreen();
+      case 'freeplay':
+        return this.freeplayScreen();
+      case 'controls':
+        return this.controlsScreen();
+      case 'settings':
+        return this.settingsScreen();
+      case 'pause':
+        return this.pauseScreen();
+      case 'results':
+        return this.resultsScreen();
+      default:
+        return h('div');
+    }
+  }
+
+  private mainScreen(): HTMLElement {
+    return h(
+      'div',
+      { class: 'panel main' },
+      h('div', { class: 'logo' }, h('span', { class: 'l1' }, BRAND.name), h('span', { class: 'l2' }, BRAND.tagline)),
+      h(
+        'div',
+        { class: 'stack' },
+        this.btn('Quick Match', () => this.cb.startMatch({ teamSize: 3, difficulty: 'pro', duration: 300 }), 'primary', '3v3 vs bots · 5 min'),
+        this.btn('Bot Match', () => this.show('bot'), '', '1v1 to 5v5 · pick difficulty'),
+        this.btn('Free Play', () => this.show('freeplay'), '', 'Practice shooting, volleys and keeping'),
+        this.btn('Controls', () => {
+          this.returnTo = 'main';
+          this.show('controls');
+        }),
+        this.btn('Settings', () => {
+          this.returnTo = 'main';
+          this.show('settings');
+        }),
+      ),
+      h('div', { class: 'foot' }, 'Original game · procedural art & audio · offline vs AI (online play is in development)'),
+    );
+  }
+
+  private botScreen(): HTMLElement {
+    const s = this.setup;
+    return h(
+      'div',
+      { class: 'panel' },
+      h('h2', {}, 'Bot Match'),
+      h('label', {}, 'Team size'),
+      this.segmented<number>([[1, '1v1'], [2, '2v2'], [3, '3v3'], [4, '4v4'], [5, '5v5']], s.teamSize, (v) => (s.teamSize = v)),
+      h('label', {}, 'Bot difficulty'),
+      this.segmented<Difficulty>([['rookie', 'Rookie'], ['pro', 'Pro'], ['elite', 'Elite']], s.difficulty, (v) => (s.difficulty = v)),
+      h('label', {}, 'Match length'),
+      this.segmented<number>([[180, '3 min'], [300, '5 min'], [480, '8 min']], s.duration, (v) => (s.duration = v)),
+      h('p', { class: 'note' }, 'Golden goal if level at full time. One keeper per team takes the gloves automatically in their own box.'),
+      h('div', { class: 'row' }, this.btn('Back', () => this.show('main'), 'back'), this.btn('Kick Off', () => this.cb.startMatch({ ...s }), 'primary')),
+    );
+  }
+
+  private freeplayScreen(): HTMLElement {
+    return h(
+      'div',
+      { class: 'panel' },
+      h('h2', {}, 'Free Play'),
+      h('p', { class: 'note' }, 'No clock, no opponents chasing you. B drops the ball at your feet, N sends a cross for volleys and headers.'),
+      h('label', {}, 'Goalkeeper in the far goal'),
+      this.segmented<string>([['on', 'AI keeper'], ['off', 'Empty net']], this.keeper ? 'on' : 'off', (v) => (this.keeper = v === 'on')),
+      h('div', { class: 'row' }, this.btn('Back', () => this.show('main'), 'back'), this.btn('Start', () => this.cb.startFreeplay(this.keeper), 'primary')),
+    );
+  }
+
+  private controlsScreen(): HTMLElement {
+    const b = this.settings.bindings;
+    const kb = h('div', { class: 'guide' });
+    for (const a of ACTION_ORDER) {
+      if (a === 'back' || a === 'left' || a === 'right') continue;
+      const info = ACTIONS[a];
+      const label = a === 'forward' ? 'Move' : info.label;
+      const keys = a === 'forward' ? [b.forward, b.left, b.back, b.right].map((c) => c.map(codeLabel)[0] ?? '-').join(' ') : b[a].map(codeLabel).join(' / ') || 'unbound';
+      kb.append(h('div', { class: 'g-row' }, h('div', { class: 'g-act' }, label, h('small', {}, a === 'forward' ? 'Relative to the camera' : info.help)), h('kbd', {}, keys)));
+    }
+    kb.append(h('div', { class: 'g-row' }, h('div', { class: 'g-act' }, 'Camera / aim', h('small', {}, 'Mouse (click the game to capture the pointer)')), h('kbd', {}, 'Mouse')));
+    kb.append(h('div', { class: 'g-row' }, h('div', { class: 'g-act' }, 'Pause / menu'), h('kbd', {}, 'Esc')));
+    const pad = h('div', { class: 'guide pad' });
+    for (const [k, v] of GAMEPAD_GUIDE) pad.append(h('div', { class: 'g-row' }, h('div', { class: 'g-act' }, v), h('kbd', {}, k)));
+    return h(
+      'div',
+      { class: 'panel wide' },
+      h('h2', {}, 'Controls'),
+      h('div', { class: 'cols' }, h('div', {}, h('h3', {}, 'Keyboard & mouse'), kb), h('div', {}, h('h3', {}, 'Gamepad'), pad)),
+      h('p', { class: 'note' }, 'Tip: shots go where the crosshair points. Hold to add power; steer left/right as you release to curve. Rebind keys in Settings → Controls.'),
+      h('div', { class: 'row' }, this.btn('Back', () => this.show(this.returnTo), 'back')),
+    );
+  }
+
+  private settingsScreen(): HTMLElement {
+    const s = this.settings;
+    const change = (): void => this.cb.settingsChanged(s);
+    const body = h('div', { class: 'settings-body' });
+    const tabs = h('div', { class: 'tabs' });
+    const tabList: [typeof this.settingsTab, string][] = [
+      ['gameplay', 'Gameplay'],
+      ['graphics', 'Graphics'],
+      ['audio', 'Audio'],
+      ['controls', 'Controls'],
+    ];
+    const render = (): void => {
+      tabs.replaceChildren(
+        ...tabList.map(([id, label]) =>
+          h('button', {
+            class: id === this.settingsTab ? 'on' : '',
+            text: label,
+            onclick: () => {
+              this.cb.ui('click');
+              this.settingsTab = id;
+              render();
+            },
+          }),
+        ),
+      );
+      body.replaceChildren(...this.settingsRows(s, change, render));
+    };
+    render();
+    return h(
+      'div',
+      { class: 'panel wide' },
+      h('h2', {}, 'Settings'),
+      tabs,
+      body,
+      h('div', { class: 'row' }, this.btn('Back', () => this.show(this.returnTo), 'back')),
+    );
+  }
+
+  private slider(label: string, value: number, min: number, max: number, step: number, fmt: (v: number) => string, onInput: (v: number) => void): HTMLElement {
+    const out = h('span', { class: 'val' }, fmt(value));
+    const inp = h('input', { type: 'range', min, max, step, value });
+    inp.addEventListener('input', () => {
+      const v = Number(inp.value);
+      out.textContent = fmt(v);
+      onInput(v);
+    });
+    return h('div', { class: 'set-row' }, h('span', { class: 'set-label' }, label), inp, out);
+  }
+
+  private toggle(label: string, value: boolean, onChange: (v: boolean) => void, note?: string): HTMLElement {
+    const inp = h('input', { type: 'checkbox' });
+    inp.checked = value;
+    inp.addEventListener('change', () => {
+      this.cb.ui('click');
+      onChange(inp.checked);
+    });
+    return h('label', { class: 'set-row toggle' }, h('span', { class: 'set-label' }, label, note ? h('small', {}, note) : null), inp, h('span', { class: 'switch' }));
+  }
+
+  private settingsRows(s: Settings, change: () => void, rerender: () => void): HTMLElement[] {
+    const pct = (v: number): string => `${Math.round(v * 100)}%`;
+    switch (this.settingsTab) {
+      case 'gameplay': {
+        const name = h('input', { type: 'text', maxlength: 14, value: s.playerName, class: 'text' });
+        name.addEventListener('change', () => {
+          s.playerName = name.value.replace(/[^\p{L}\p{N} _.-]/gu, '').trim().slice(0, 14) || 'You';
+          name.value = s.playerName;
+          change();
+        });
+        return [
+          h('div', { class: 'set-row' }, h('span', { class: 'set-label' }, 'Player name', h('small', {}, 'Applies from your next match')), name),
+          this.slider('Mouse sensitivity', s.mouseSensitivity, 0.1, 4, 0.05, (v) => v.toFixed(2), (v) => ((s.mouseSensitivity = v), change())),
+          this.slider('Gamepad look speed', s.gamepadSensitivity, 0.1, 4, 0.05, (v) => v.toFixed(2), (v) => ((s.gamepadSensitivity = v), change())),
+          this.toggle('Invert vertical look', s.invertY, (v) => ((s.invertY = v), change())),
+          this.slider('Field of view', s.fov, 55, 95, 1, (v) => `${v}°`, (v) => ((s.fov = v), change())),
+          this.slider('Camera distance', s.cameraDistance, 3.2, 7, 0.1, (v) => `${v.toFixed(1)} m`, (v) => ((s.cameraDistance = v), change())),
+          this.toggle('Ball camera on by default', s.ballCamDefault, (v) => ((s.ballCamDefault = v), change())),
+          this.toggle('Name tags', s.nameTags, (v) => ((s.nameTags = v), change())),
+          this.toggle('Camera shake', s.cameraShake, (v) => ((s.cameraShake = v), change())),
+        ];
+      }
+      case 'graphics':
+        return [
+          h(
+            'div',
+            { class: 'set-row' },
+            h('span', { class: 'set-label' }, 'Quality preset', h('small', {}, 'Shadows, bloom, crowd density, resolution cap')),
+            this.segmented<QualityPreset>([['low', 'Low'], ['medium', 'Medium'], ['high', 'High']], s.quality, (v) => ((s.quality = v), change())),
+          ),
+          this.toggle('Adaptive resolution', s.autoResolution, (v) => ((s.autoResolution = v), change(), rerender()), 'Lowers render scale to hold 60 FPS'),
+          ...(s.autoResolution ? [] : [this.slider('Render scale', s.renderScale, 0.5, 1, 0.05, pct, (v) => ((s.renderScale = v), change()))]),
+          this.toggle('Show FPS', s.showFps, (v) => ((s.showFps = v), change())),
+        ];
+      case 'audio':
+        return [
+          this.slider('Master volume', s.masterVolume, 0, 1, 0.01, pct, (v) => ((s.masterVolume = v), change())),
+          this.slider('Effects', s.sfxVolume, 0, 1, 0.01, pct, (v) => ((s.sfxVolume = v), change())),
+          this.slider('Crowd', s.crowdVolume, 0, 1, 0.01, pct, (v) => ((s.crowdVolume = v), change())),
+        ];
+      case 'controls': {
+        const rows: HTMLElement[] = [];
+        for (const a of ACTION_ORDER) {
+          const slots = h('div', { class: 'binds' });
+          for (let i = 0; i < 2; i++) {
+            const code = s.bindings[a][i];
+            const b = h('button', { class: 'bind' }, code ? codeLabel(code) : '—');
+            b.addEventListener('click', () => this.capture(a, i, b, s, change, rerender));
+            slots.append(b);
+          }
+          rows.push(h('div', { class: 'set-row' }, h('span', { class: 'set-label' }, ACTIONS[a].label), slots));
+        }
+        rows.push(
+          h(
+            'div',
+            { class: 'row' },
+            this.btn('Reset to defaults', () => {
+              s.bindings = structuredClone(DEFAULT_BINDINGS);
+              change();
+              rerender();
+            }),
+          ),
+        );
+        return rows;
+      }
+    }
+  }
+
+  private capture(a: ActionName, slot: number, el: HTMLElement, s: Settings, change: () => void, rerender: () => void): void {
+    el.textContent = 'Press a key…';
+    el.classList.add('listening');
+    // Let this click finish before listening, so it isn't captured as Mouse0.
+    setTimeout(() => {
+      this.input.captureHandler = (code: string) => {
+        this.input.captureHandler = null;
+        if (code === 'Escape') {
+          rerender();
+          return;
+        }
+        const list = [...s.bindings[a]];
+        if (code === 'Backspace' || code === 'Delete') {
+          list.splice(slot, 1);
+        } else if (RESERVED_CODES.has(code)) {
+          rerender();
+          return;
+        } else {
+          // Steal the key from any other action so one key never does two things.
+          for (const other of ACTION_ORDER) {
+            if (other !== a) s.bindings[other] = s.bindings[other].filter((c) => c !== code);
+          }
+          const dup = list.indexOf(code);
+          if (dup >= 0) list.splice(dup, 1);
+          list[Math.min(slot, list.length)] = code;
+        }
+        s.bindings[a] = list.filter(Boolean).slice(0, 2);
+        change();
+        rerender();
+      };
+    }, 0);
+  }
+
+  private pauseScreen(): HTMLElement {
+    return h(
+      'div',
+      { class: 'panel' },
+      h('h2', {}, 'Paused'),
+      h(
+        'div',
+        { class: 'stack' },
+        this.btn('Resume', () => this.cb.resume(), 'primary'),
+        this.btn('Restart', () => this.cb.restart()),
+        this.btn('Controls', () => {
+          this.returnTo = 'pause';
+          this.show('controls');
+        }),
+        this.btn('Settings', () => {
+          this.returnTo = 'pause';
+          this.show('settings');
+        }),
+        this.btn('Quit to Menu', () => this.cb.quitToMenu(), 'back'),
+      ),
+    );
+  }
+
+  showResults(world: World, humanId: number): void {
+    this.lastResults = { world, humanId };
+    this.show('results');
+  }
+
+  private resultsScreen(): HTMLElement {
+    const r = this.lastResults;
+    if (!r) return h('div');
+    const w = r.world;
+    const me = w.players[r.humanId];
+    const myTeam = me ? me.team : 0;
+    const winner = w.match.winner;
+    const title = winner === -1 ? 'DRAW' : winner === myTeam ? 'VICTORY' : 'DEFEAT';
+    const cols: [keyof PlayerStats, string][] = [
+      ['goals', 'G'],
+      ['assists', 'A'],
+      ['shots', 'Sh'],
+      ['saves', 'Sv'],
+      ['passesCompleted', 'Pass'],
+      ['tackles', 'Tkl'],
+    ];
+    const table = h('table', { class: 'stats' });
+    table.append(h('tr', {}, h('th', {}, 'Player'), ...cols.map(([, l]) => h('th', {}, l))));
+    for (const team of [0, 1] as const) {
+      for (const p of w.players.filter((q) => q.team === team)) {
+        const tr = h('tr', { class: `t${team}${p.id === r.humanId ? ' me' : ''}` }, h('td', {}, `${p.name}`));
+        for (const [k] of cols) {
+          const v = k === 'passesCompleted' ? `${p.stats.passesCompleted}/${p.stats.passes}` : String(p.stats[k]);
+          tr.append(h('td', {}, v));
+        }
+        table.append(tr);
+      }
+    }
+    const t0 = BRAND.teams[0];
+    const t1 = BRAND.teams[1];
+    return h(
+      'div',
+      { class: 'panel wide results' },
+      h('h2', { class: `result ${title.toLowerCase()}` }, title),
+      h(
+        'div',
+        { class: 'final' },
+        h('span', { style: `color:${t0.ui}` }, `${t0.name} ${w.match.score[0]}`),
+        h('span', { class: 'dash' }, '–'),
+        h('span', { style: `color:${t1.ui}` }, `${w.match.score[1]} ${t1.name}`),
+      ),
+      w.match.overtime ? h('p', { class: 'note' }, 'Decided by golden goal') : null,
+      table,
+      h('div', { class: 'row' }, this.btn('Main Menu', () => this.cb.quitToMenu(), 'back'), this.btn('Rematch', () => this.cb.restart(), 'primary')),
+    );
+  }
+}
+
+export { DIFF_LABEL };

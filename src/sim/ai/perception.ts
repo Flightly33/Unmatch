@@ -24,7 +24,7 @@ export interface TeamView {
   chaser: number;
   /** Second presser / cover. */
   second: number;
-  /** Designated keeper bot (teams of 3+), or -1. */
+  /** Designated keeper bot (teams of 3+, or forced via `forcedKeeper`), or -1. */
   keeper: number;
 }
 
@@ -33,6 +33,8 @@ export class Perception {
   readonly intercepts: Intercept[] = [];
   readonly teams: [TeamView, TeamView];
   private prevChaser: [number, number] = [-1, -1];
+  /** Per team: a bot that always plays keeper regardless of slot (free play, drills). */
+  readonly forcedKeeper: [number, number] = [-1, -1];
 
   constructor() {
     const mk = (team: TeamId): TeamView => ({
@@ -65,8 +67,8 @@ export class Perception {
       tv.carrier = ownerTeam === team ? b.owner : -1;
       tv.hasBall = ownerTeam === team;
       tv.oppHasBall = ownerTeam !== -1 && ownerTeam !== team;
-      tv.keeper = -1;
-      if (w.config.teamSize >= 3) {
+      tv.keeper = this.forcedKeeper[team];
+      if (tv.keeper < 0 && w.config.teamSize >= 3) {
         let maxSlot = -1;
         for (const p of w.players) {
           if (p.team === team && p.isBot && p.slot === w.config.teamSize - 1 && p.slot > maxSlot) {

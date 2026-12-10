@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="description" content="Third-person arcade soccer in your browser. No install, just play." />
+    <meta name="theme-color" content="#0b1430" />
+    <title>UNMATCH · Arcade Soccer</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='28' fill='%23f2f6ff'/%3E%3Cpath d='M32 14l9 7-3 11H26l-3-11z' fill='%230d1b3d'/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <canvas id="game" tabindex="0"></canvas>
+    <div id="ui"></div>
+    <div id="loader">
+      <div class="loader-inner">
+        <div class="loader-logo">UNMATCH</div>
+        <div class="loader-bar"><div class="loader-fill"></div></div>
+        <div class="loader-text">Loading…</div>
+      </div>
+    </div>
+    <div id="fatal" style="display: none">
+      <div>
+        <h1>Can't start the game</h1>
+        <p>This game needs WebGL 2. Try enabling hardware acceleration in your browser settings, or use an up-to-date Chrome, Edge, Firefox or Safari.</p>
+      </div>
+    </div>
+    <noscript>This game needs JavaScript enabled.</noscript>
+    <script type="module" src="/src/client/main.ts"></script>
+  </body>
+</html>
