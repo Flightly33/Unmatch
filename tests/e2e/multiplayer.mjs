@@ -128,6 +128,31 @@ async function main() {
   const browser = await chromium.launch({ args: HEADLESS_GL });
   let failed = false;
   try {
+    await step('with no server at the address, Play Online says so in plain words', async () => {
+      // What a page on a static host (e.g. Netlify alone) shows: nothing is listening here.
+      const closed = await freePort();
+      const ctx = await browser.newContext({ viewport: { width: 1100, height: 660 } });
+      const P = await ctx.newPage();
+      const unexpected = [];
+      P.on('pageerror', (e) => unexpected.push(e.message));
+      P.on('console', (m) => {
+        // Chromium logs the refused requests themselves; any other error is a real one.
+        if (m.type() === 'error' && !/Failed to load resource: net::ERR_CONNECTION_REFUSED/.test(m.text())) unexpected.push(`console: ${m.text()}`);
+      });
+      await P.goto(`${url}/?server=${encodeURIComponent(`http://127.0.0.1:${closed}`)}`);
+      await P.waitForFunction(() => !!window.__unmatch?.state(), null, { timeout: 30000 });
+      await menuButton(P, 'Play Online').click();
+      await P.waitForSelector('.srv-status.bad', { timeout: 8000 });
+      await menuButton(P, 'Find Match').click();
+      const err = P.locator('#menu .online .error');
+      await err.waitFor({ timeout: 10000 });
+      const text = (await err.textContent()) ?? '';
+      assert(text.includes(`No multiplayer server is answering at http://127.0.0.1:${closed}`), `unclear error: "${text}"`);
+      assert(text.includes('Offline modes still work'), `error does not mention offline play: "${text}"`);
+      assert(unexpected.length === 0, `errors:\n${unexpected.join('\n')}`);
+      await ctx.close();
+    });
+
     const q = `?server=${encodeURIComponent(server)}`;
     const A = await openPlayer(browser, `${url}/${q}`, 'host');
     let code = '';

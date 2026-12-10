@@ -41,6 +41,15 @@ export async function checkServer(url: string, timeoutMs = 4000): Promise<Server
   }
 }
 
+/**
+ * For a join that failed while the health check fails too. Without it, a page on a static
+ * host with no game server (the Netlify build on its own) shows a raw HTTP error from the
+ * matchmaking request, such as "Unsupported method ('POST')".
+ */
+export function noServerText(url: string, reason: string): string {
+  return `No multiplayer server is answering at ${url} (${reason}). Offline modes still work. To play online, run the Unmatch server and set its address with the Server… button.`;
+}
+
 /** Human-readable text for a failed join. */
 export function joinErrorText(e: unknown): string {
   const err = e as { code?: number; message?: string };

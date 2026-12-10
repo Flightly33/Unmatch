@@ -9,7 +9,7 @@ import { AudioEngine } from './audio/audio';
 import { BRAND } from './branding';
 import { GameSession, SNAP_STRIDE, type PlaySession, type SessionOptions } from './game/session';
 import type { NetClient, NetEvents } from './net/netClient';
-import { checkServer, joinErrorText, resolveServerUrl } from './net/serverUrl';
+import { checkServer, joinErrorText, noServerText, resolveServerUrl } from './net/serverUrl';
 import { NetSession } from './net/netSession';
 import { normalizeRoomCode, type LobbyState, type MatchStart } from '../net/protocol';
 import { InputManager } from './input/input';
@@ -277,7 +277,10 @@ export class App {
     } catch (e) {
       if (id !== this.connectSeq) return;
       this.pendingNet = null;
-      this.menu.showOnlineError(joinErrorText(e));
+      // Tell "no server here" apart from a real join error (bad code, full room).
+      const health = await checkServer(url, 2500);
+      if (id !== this.connectSeq) return;
+      this.menu.showOnlineError(health.ok ? joinErrorText(e) : noServerText(url, health.reason));
       return;
     }
     if (!client) return;

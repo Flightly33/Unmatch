@@ -247,12 +247,16 @@ changes, and the crowd recording is turned into a seamless loop at runtime. The 
   The test fails on any uncaught page error. It starts its own Vite server, or set `E2E_URL`
   to test a running build.
 - `npm run test:e2e:online` starts the multiplayer server and two separate browser profiles:
-  1. The host creates a private room.
-  2. A friend joins from the invite link and switches team.
-  3. The host starts the match.
-  4. Movement made in one browser shows up in the other.
-  5. Pausing doesn't stop an online match.
-  6. When the friend leaves, a bot takes the seat. Playwright isn't a dependency; install it with
+  1. Pointed at an address with no server, Play Online says so in plain words (what a
+     Netlify-only deploy shows).
+  2. The host creates a private room.
+  3. A friend joins from the invite link and switches team.
+  4. The host starts the match.
+  5. Movement made in one browser shows up in the other.
+  6. Pausing doesn't stop an online match.
+  7. When the friend leaves, a bot takes the seat.
+
+  Playwright isn't a dependency; install it with
   `npm i -D playwright && npx playwright install chromium`.
 
 ## Play it or publish it
@@ -307,6 +311,7 @@ paths are relative, so the game also runs from a sub-folder.
 
 **Netlify only hosts static files.** A Netlify deploy gives you the full offline game. Online
 play also needs the multiplayer server running somewhere Netlify can't host it; see below.
+Until then, **Play Online** on the Netlify site says that no multiplayer server is answering.
 
 ## Multiplayer
 

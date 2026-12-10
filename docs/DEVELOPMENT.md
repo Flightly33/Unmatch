@@ -92,6 +92,10 @@ Legend: [x] done & tested · [~] partial · [ ] not started
   (silence trim, seamless loop, every sound file present with credits).
 - `npm run test:e2e:online`: two browser profiles play an online match through the real server
   (private room, invite link, team switch, host start, replicated movement, pause, leave → bot).
+  A first step points a page at an address with nothing listening and checks that Play Online
+  says no server is answering. The Netlify zip was also served from a plain static server:
+  the smoke test passes there, and Find Match gives the same message (before this fix it showed
+  the raw matchmaking error "Unsupported method ('POST')").
   Also run against the production build (minified client + bundled server + `npm ci --omit=dev`).
 - `npm run test:e2e`: headless Chromium plays through the real UI (menus, recorded sounds
   decoding, a Free Play goal that plays a recorded kick, pause, 1v1 match to results, rematch,
