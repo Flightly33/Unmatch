@@ -55,7 +55,53 @@ export class Renderer {
     this.gl.shadowMap.type = THREE.PCFShadowMap;
     this.camera = new THREE.PerspectiveCamera(72, 1, 0.1, 400);
     this.scene.add(this.camera);
+    this.scene.environment = this.makeEnvironment();
+    this.scene.environmentIntensity = 0.55;
     this.resize();
+  }
+
+  /**
+   * Image-based lighting for a floodlit night arena: a dark sky dome, a bright ring of
+   * canopy lights and green bounce light from the pitch, prefiltered once with PMREM.
+   * Gives boots, ball, skin and kit fabric believable highlights at no per-frame cost.
+   */
+  private makeEnvironment(): THREE.Texture {
+    const env = new THREE.Scene();
+    const dome = new THREE.SphereGeometry(10, 32, 16);
+    const colors: number[] = [];
+    const pos = dome.getAttribute('position');
+    const top = new THREE.Color('#0d1838');
+    const horizon = new THREE.Color('#36406e');
+    const ground = new THREE.Color('#1d4a22');
+    const c = new THREE.Color();
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i) / 10;
+      if (y >= 0) c.copy(horizon).lerp(top, Math.min(1, y / 0.6));
+      else c.copy(horizon).lerp(ground, Math.min(1, -y / 0.25));
+      colors.push(c.r, c.g, c.b);
+    }
+    dome.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    env.add(new THREE.Mesh(dome, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
+    // Canopy light ring (HDR white) and a few hot spots for sharper speculars.
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(8.6, 0.32, 8, 64), new THREE.MeshBasicMaterial({ color: new THREE.Color(7, 7.4, 8) }));
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = 3.6;
+    env.add(ring);
+    for (let k = 0; k < 6; k++) {
+      const a = (k / 6) * Math.PI * 2;
+      const spot = new THREE.Mesh(new THREE.SphereGeometry(0.55, 12, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(14, 14, 15) }));
+      spot.position.set(Math.cos(a) * 8.2, 4.4, Math.sin(a) * 8.2);
+      env.add(spot);
+    }
+    const pmrem = new THREE.PMREMGenerator(this.gl);
+    const tex = pmrem.fromScene(env, 0.02).texture;
+    pmrem.dispose();
+    env.traverse((o) => {
+      const m = o as THREE.Mesh;
+      m.geometry?.dispose();
+      (m.material as THREE.Material | undefined)?.dispose();
+    });
+    return tex;
   }
 
   applySettings(s: Settings): void {
@@ -83,7 +129,7 @@ export class Renderer {
     });
     const composer = new EffectComposer(this.gl, rt);
     composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.55, 0.5, 0.86);
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.55, 0.5, 0.93);
     composer.addPass(this.bloomPass);
     composer.addPass(new OutputPass());
     this.composer = composer;

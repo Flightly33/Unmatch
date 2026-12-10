@@ -200,7 +200,7 @@ export class Menu {
           this.show('settings');
         }),
       ),
-      h('div', { class: 'foot' }, 'Original game · procedural art & audio · play offline vs AI or online with friends'),
+      h('div', { class: 'foot' }, 'Original game · procedural art · CC0 sounds via Openverse · play offline vs AI or online with friends'),
     );
   }
 

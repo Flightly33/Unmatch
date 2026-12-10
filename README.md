@@ -3,8 +3,10 @@
 Third-person arcade soccer that runs in the browser. You control one player in an
 enclosed neon arena. You aim shots with a crosshair, volley crosses, tackle and slide,
 and play in goal when you're the last one back.
-Everything is original: the branding, stadium, characters, animation and audio are
-generated in code. There are no third-party game assets.
+The branding, stadium, characters, kits and animation are original and generated in code.
+Kicks, touches, bounces and the crowd murmur are public-domain (CC0) recordings found
+through [Openverse](https://openverse.org); every other sound is synthesized. See
+[Art and audio](#art-and-audio).
 
 > **Status:** playable and tested against AI (Quick Match, Bot Match 1v1–5v5, Free Play) and
 > **online** (quick match or private rooms with a code, 1v1–5v5, bots fill empty seats). Online
@@ -113,14 +115,15 @@ src/
   client/
     app.ts          game loop: fixed-step accumulator, interpolation, events to audio/FX/HUD
     game/session.ts sim session, roster, snapshots, Free Play tools
-    render/         renderer and quality presets, stadium, ball, players, camera, particles
-    anim/           procedural humanoid rig, IK gait, keyframed action clips, blending
+    render/         renderer and quality presets, stadium, crowd, ball, players, camera,
+                    particles, painted kit and face textures
+    anim/           sculpted athlete (loft geometry), rig, IK gait, action clips, blending
     input/          keyboard, mouse (pointer lock), gamepad, rebindable keys
     ui/             HUD and menus (HTML/CSS), settings
-    audio/          procedural Web Audio (kicks, bounces, whistles, crowd that reacts to play)
-tests/sim/        Vitest unit and integration tests for the simulation
-tests/e2e/        Headless-browser smoke test driving the real UI
-scripts/          headless match runner
+    audio/          Web Audio: recorded samples with synthesized fallbacks, reactive crowd
+public/sfx/       the recorded sound clips and their credits
+tests/            Vitest unit/integration tests; tests/e2e/ drives the real UI in Chromium
+scripts/          headless match runner; scripts/sfx/ finds and rebuilds the sound clips
 ```
 
 Key points:
@@ -139,7 +142,8 @@ Key points:
 - **Procedural characters.** A segmented humanoid rig (no skinning) driven by procedural
   locomotion: the gait phase advances with distance travelled, so feet don't slide. Action
   clips are timed to the sim's contact moments. The joints match a standard humanoid set, so
-  a skinned glTF character could replace the rig later.
+  a skinned glTF character could replace the rig later. How the athletes look is described
+  under [Art and audio](#art-and-audio).
 
 ### Why not Rapier?
 
@@ -177,9 +181,48 @@ tool, and the sim boundary makes it possible to swap in.
 - **Seats.** Bots hold every seat no person has. A bot covers for a dropped player during the
   30 s reconnect window and takes the seat for good if they leave.
 
+### Art and audio
+
+**Athletes.** Each body part is a loft: a surface swept through a handful of elliptical
+cross-sections (`src/client/anim/loft.ts`, `bodyParts.ts`). That gives a shaped torso,
+limbs with muscle profiles that overlap at the joints, a head with a jaw, boots with soles,
+and seven hair styles (crop, buzz, curly, bun, spiky, mohawk, ponytail; some players are
+bald). Kits and faces are painted on canvases at load time (`render/kitTextures.ts`): team
+pattern (pinstripes, sash, keeper zigzag), crest, fictional sponsor, name and number on the
+back, and shading baked in where cloth folds; faces get eyes, brows, a mouth and sometimes
+stubble or a beard. A player's look comes from their id, so it is the same every match and
+on every client online. Parts that share a joint and a material are pre-merged, so an
+athlete costs about the same as the old blocky one: around 35 draw calls and 5,800
+triangles.
+
+**Arena.** A prefiltered environment map of a floodlit night arena lights every material
+(sheen on boots and ball, softer skin). Glow halos line the canopy lights so they shine
+even without bloom. The crowd is instanced low-poly people with skin tones and hair, about
+90 triangles each, who raise their arms and bounce as the play heats up. A CSS vignette
+frames the view at no GPU cost.
+
+**Sounds.** Kicks, dribble touches, ground and wall bounces and the crowd bed are real
+recordings. They were found through Openverse, come from Freesound and are all CC0 (credits
+in [`public/sfx/CREDITS.md`](public/sfx/CREDITS.md)). Whistles, the post's metallic ring,
+net, countdown, goal roars and menu clicks are synthesized, and so is every sampled sound
+until its file loads (or if it fails to). Variants are picked at random with slight pitch
+changes, and the crowd recording is turned into a seamless loop at runtime. The clips add
+204 KB and load after the first click.
+
+- `python3 scripts/sfx/openverse_search.py "referee whistle"` searches Openverse for CC0 /
+  CC BY sounds. Anonymous use is rate limited per IP; set `OPENVERSE_TOKEN` (a free
+  Openverse API app token) for more. Never commit the token or put it in frontend code.
+- `python3 scripts/sfx/make_sfx.py` rebuilds `public/sfx/` from the sources listed in
+  `scripts/sfx/sources.json` (needs ffmpeg and numpy). The output matches the committed
+  files byte for byte.
+- To add a sound: put its Openverse/Freesound record and cut points in `sources.json`,
+  rebuild, list the file in `SAMPLE_FILES` (`src/client/audio/samples.ts`), play it from
+  `audio.ts`, and credit it in `CREDITS.md`. Use CC0 or CC BY only; CC BY needs the
+  attribution in `CREDITS.md`.
+
 ## Testing
 
-- `npm test` runs 52 tests. 34 are simulation tests covering ball physics (bounce decay, rolling
+- `npm test` runs 56 tests. 34 are simulation tests covering ball physics (bounce decay, rolling
   distance, walls, posts, crossbar, curve, a fuzz test that the ball never leaves the arena),
   locomotion and stamina, possession, shots, passes, curve, push ball, tackles, slides,
   volleys, keeper catches and role changes, match flow and golden goal, determinism, and
@@ -189,10 +232,13 @@ tool, and the sim boundary makes it possible to swap in.
   - the network codec (exact round trips, hostile input repair);
   - prediction (within 1 cm of the server when other inputs are known);
   - a real server with SDK clients (quick match, private codes, outdated clients refused,
-    inputs moving a player, a leaver replaced by a bot, drop and reconnect).
+    inputs moving a player, a leaver replaced by a bot, drop and reconnect);
+  - the sample loader (silence trimming, the seamless crowd loop) and that every sound file
+    the game asks for exists, with credits.
 - `npm run test:e2e` boots the game in headless Chromium and plays through it:
   1. Main menu with the live attract match, and the controls guide.
-  2. A Free Play goal scored through the normal input path.
+  2. The recorded sounds load and decode, and a Free Play goal scored through the normal
+     input path plays a recorded kick.
   3. Pause and resume.
   4. A 1v1 bot match from kickoff to the results screen, then a rematch.
   5. Switching graphics quality, which rebuilds the arena.
@@ -222,8 +268,8 @@ tool, and the sim boundary makes it possible to swap in.
 
 ### Publish on Netlify
 
-`npm run build` writes the complete site to `dist/`: `index.html`, an `assets/` folder and a
-`_headers` file. It needs no server, keys or environment variables.
+`npm run build` writes the complete site to `dist/`: `index.html`, an `assets/` folder, the
+`sfx/` sound clips and a `_headers` file. It needs no server, keys or environment variables.
 The `_headers` file is inside the folder, so drag-and-drop deploys get it too. It sets
 long-term caching for the build files and a few safety headers.
 
@@ -343,5 +389,7 @@ The name, tagline, team names and fictional sponsors all live in
 
 The game picks a quality preset (Low, Medium or High) on first launch and can lower its render
 resolution to hold 60 FPS. Both are adjustable in **Settings → Graphics**. Low turns off
-shadows and bloom and thins the crowd. Browsers without WebGL 2 get a clear message instead
+shadows and bloom and thins the crowd. A 3v3 frame on High is about 350 draw calls and
+330k triangles, most of them the instanced crowd in a single draw call. Measured in
+headless Chromium; real-GPU frame rates on phones and low-end laptops are not measured yet. Browsers without WebGL 2 get a clear message instead
 of a blank page.

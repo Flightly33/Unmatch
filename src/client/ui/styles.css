@@ -38,6 +38,14 @@ body {
   outline: none;
 }
 
+/* Lens vignette over the 3D view: a free stand-in for a post-processing pass. */
+#vignette {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse 78% 72% at 50% 46%, rgba(0, 0, 0, 0) 58%, rgba(2, 6, 18, 0.4) 100%);
+}
+
 #ui {
   position: fixed;
   inset: 0;

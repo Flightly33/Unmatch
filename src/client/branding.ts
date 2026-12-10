@@ -13,6 +13,10 @@ export interface TeamBrand {
   socks: string;
   /** HUD accent. */
   ui: string;
+  /** Shirt pattern painted on the kit. */
+  pattern: 'pinstripe' | 'sash' | 'hoops' | 'zigzag';
+  /** Invented shirt sponsor (fictional). */
+  sponsor: string;
 }
 
 export const BRAND = {
@@ -28,6 +32,8 @@ export const BRAND = {
       shorts: '#13224a',
       socks: '#2a6df4',
       ui: '#4d8dff',
+      pattern: 'pinstripe',
+      sponsor: 'ZEPHYRA',
     },
     {
       name: 'Blaze',
@@ -37,6 +43,8 @@ export const BRAND = {
       shorts: '#3b1409',
       socks: '#f4572a',
       ui: '#ff7a45',
+      pattern: 'sash',
+      sponsor: 'KORVEX',
     },
   ] as [TeamBrand, TeamBrand],
   /** Invented sponsor names for the arena boards (fictional; not real companies). */

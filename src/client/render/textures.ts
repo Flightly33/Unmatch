@@ -86,21 +86,6 @@ export function makeNetTexture(): THREE.CanvasTexture {
   return t;
 }
 
-/** Shirt number / name decal. */
-export function makeNumberTexture(num: number, fg: string, outline: string): THREE.CanvasTexture {
-  const [c, ctx] = canvas(128, 128);
-  ctx.clearRect(0, 0, 128, 128);
-  ctx.font = 'bold 92px system-ui, -apple-system, Segoe UI, Arial, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.lineWidth = 8;
-  ctx.strokeStyle = outline;
-  ctx.strokeText(String(num), 64, 70);
-  ctx.fillStyle = fg;
-  ctx.fillText(String(num), 64, 70);
-  return finish(c);
-}
-
 /** LED header board text (above the goals). */
 export function makeBannerTexture(text: string, sub: string): THREE.CanvasTexture {
   const [c, ctx] = canvas(1024, 128);

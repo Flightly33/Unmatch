@@ -2,7 +2,8 @@
 
 Browser-based, third-person, team arcade soccer. Original game: gameplay is *inspired by*
 the genre (enclosed-arena 5v5 soccer, manual aiming, volleys, dynamic goalkeeper), with
-original branding, characters, stadium, UI, animation and audio.
+original branding, characters, stadium, UI and animation. Sounds are synthesized, plus a few
+CC0 recordings found through Openverse.
 
 > Working title "UNMATCH" comes from the repo name and lives in one constant
 > (`src/client/branding.ts`). See README "Branding risk" before publishing.
@@ -16,8 +17,8 @@ original branding, characters, stadium, UI, animation and audio.
 | Sim/render split | `src/sim` has **no DOM and no three.js** (enforced by `tsconfig.sim.json`) | The same code will run on the multiplayer server (Stage 4). |
 | Timestep | Fixed 60 Hz, ball sub-stepped x4, render interpolation | Frame-rate independent, stable, tunnel-free shots. |
 | Bots | Bots emit the same `PlayerInput` as humans | Identical physics/fairness; server can run bots; bots fill empty slots online. |
-| Characters | Procedural articulated humanoids + procedural animation (pose keyframes, gait synced to ground speed, layered blending) | Fully original and license-clean; every soccer-specific move (bicycle kick, GK dive, slide) can be authored. Rig uses a standard humanoid joint set so skinned GLTF + mocap can replace it later. |
-| Audio | Procedural Web Audio | No licensing questions; reacts to gameplay intensity. |
+| Characters | Procedural articulated humanoids + procedural animation (pose keyframes, gait synced to ground speed, layered blending); body parts sculpted as lofts, kits and faces painted on canvases | Fully original and license-clean; every soccer-specific move (bicycle kick, GK dive, slide) can be authored. Rig uses a standard humanoid joint set so skinned GLTF + mocap can replace it later. |
+| Audio | Web Audio: CC0 recordings (via Openverse) for kicks, touches, bounces and the crowd bed; everything else synthesized, and synthesized fallbacks for every sample | Real impacts and crowd sound better than synthesis; CC0 avoids attribution duties (credits kept anyway); the fallbacks mean a failed download never silences the game. |
 | Multiplayer | Colyseus 0.18 rooms (matchmaking, private codes, reconnection, transport) with custom binary messages in `src/net`; the server runs `src/sim` + bots at 60 Hz; clients predict the whole world and reconcile on 30 Hz snapshots | Colyseus as requested. Colyseus Schema and its built-in input/prediction API are not used: the sim state is plain data, and a layout derived from it replicates new fields automatically. Whole-world prediction makes the ball react to your own touch instantly; the cost is visible corrections when a remote player does something unexpected. |
 
 ## Stages & checklist
@@ -65,9 +66,18 @@ Legend: [x] done & tested · [~] partial · [ ] not started
       spectators, voice/text chat
 
 ### Stage 5: Polish
-- [~] Goal sequence (banner, slow motion, orbit camera, confetti, net bulge), particles, procedural
-      audio with a reactive crowd, quality presets, adaptive resolution, loader, WebGL 2 check done;
+- [~] Goal sequence (banner, slow motion, orbit camera, confetti, net bulge), particles, audio
+      with a reactive crowd, quality presets, adaptive resolution, loader, WebGL 2 check done;
       replays not started
+- [x] Graphics pass: sculpted athletes (loft body parts, seven hair styles, painted kits with
+      name/number/crest/sponsor, painted faces with facial hair variants), environment lighting,
+      canopy light halos, instanced low-poly crowd that cheers, CSS vignette; per-athlete cost
+      kept at the old level (~35 draw calls, ~5.8k triangles)
+- [x] Recorded sounds: 10 CC0 clips from Openverse/Freesound (kicks, touches, bounces, walls,
+      crowd loop) with synthesized fallbacks; search and byte-exact rebuild scripts in
+      `scripts/sfx`; credits in `public/sfx/CREDITS.md`
+- [ ] Not done: whistle, goal cheer, post and net recordings (Openverse rate-limited this
+      environment after one search, see Known gaps)
 
 ### Stage 6: Deployment
 - [x] Static build works from any path (`base: './'`); Netlify config (`netlify.toml`, `_headers`)
@@ -77,13 +87,23 @@ Legend: [x] done & tested · [~] partial · [ ] not started
 
 ## Verification log
 
-- `npm test`: 52 tests: 34 sim (physics, mechanics, match flow, determinism, full bot matches),
-  8 Simple-controls, 7 network codec/prediction, 3 real-server integration.
+- `npm test`: 56 tests: 34 sim (physics, mechanics, match flow, determinism, full bot matches),
+  8 Simple-controls, 7 network codec/prediction, 3 real-server integration, 4 sample loader
+  (silence trim, seamless loop, every sound file present with credits).
 - `npm run test:e2e:online`: two browser profiles play an online match through the real server
   (private room, invite link, team switch, host start, replicated movement, pause, leave → bot).
   Also run against the production build (minified client + bundled server + `npm ci --omit=dev`).
-- `npm run test:e2e`: headless Chromium plays through the real UI (menus, Free Play goal, pause,
-  1v1 match to results, rematch, quality switch, key rebinding), failing on any page error.
+- `npm run test:e2e`: headless Chromium plays through the real UI (menus, recorded sounds
+  decoding, a Free Play goal that plays a recorded kick, pause, 1v1 match to results, rematch,
+  quality switch, key rebinding), failing on any page error. Also run against the production
+  build (`vite preview`).
+- Graphics pass checked by screenshots (gameplay at High and Medium, menu, player close-ups
+  from front/back/face for all six 3v3 players, crowd calm vs cheering) and by counting draw
+  calls and triangles against the previous commit in the same harness.
+- Sound clips: cut points chosen from spectrograms and onset analysis; the crowd window was
+  picked for the steadiest level and has no impulse more than 8 dB above its background;
+  decoded buffers checked in Chromium (every one-shot starts within 1 ms of its transient, the
+  23 s loop's seam jump is within normal sample-to-sample variation).
 - Manual browser checks by screenshot: menu over the attract match, kickoff, goal sequence,
   23 animation poses from two angles, stadium from corner/top/goal-line views.
 - Bug found by screenshot and fixed: in SwiftShader, the 400 m ground quad under the pitch got
@@ -95,11 +115,17 @@ Legend: [x] done & tested · [~] partial · [ ] not started
 
 - **Only tested in headless Chromium with software rendering.** Real-GPU frame times, Firefox and
   Safari (pointer lock, Web Audio), and real gamepads (standard mapping assumed) are untested.
-- **Audio has only been checked for errors**, not listened to. Mix levels need a human ear.
+- **Audio has only been checked by measurement**, not listened to. Mix levels need a human ear.
+  The crowd loop is a festival crowd (chatter, not chanting) and may contain words in English
+  or German at a low level.
+- **Openverse**: anonymous API use is rate limited per IP, and this environment's shared IP was
+  throttled for about 10 hours after one search, so only the kick search's results were used.
+  `scripts/sfx/openverse_search.py` can fetch the rest later (or with an API token).
 - **No touch controls**; phones/tablets are not supported yet.
-- **Characters are segmented low-poly figures** (no skinning) and the crowd is voxel-style. Art
-  direction is an open question; the rig's joint set allows swapping in skinned glTF later.
-- **Bundle**: main chunk ~767 KB (~209 KB gzip); the Colyseus SDK (~55 KB gzip) loads only when
+- **Characters are segmented figures** (no skinning): sculpted and painted now, but joints can
+  still show creases in extreme poses. Art direction is an open question; the rig's joint set
+  allows swapping in skinned glTF later.
+- **Bundle**: main chunk ~794 KB (~218 KB gzip), plus 204 KB of sound clips; the Colyseus SDK (~55 KB gzip) loads only when
   a player opens online play. Splitting three.js into its own chunk would help caching.
 - **Branding**: "UNMATCH" is close to Rematch and to the Unmatched board game; see README.
 - **Online play has only been tested on localhost** (and with simulated latency in unit tests).

@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import type { ArenaDims } from '../../sim';
 import { BRAND } from '../branding';
 import type { QualityConfig } from './renderer';
-import { makeAdTexture, makeBannerTexture, makeNetTexture } from './textures';
+import { makeAdTexture, makeBannerTexture, makeNetTexture, makeSoftDot } from './textures';
 
 const BOARD_H = 1.0;
 const BOARD_T = 0.14;
@@ -364,20 +364,84 @@ class GoalView {
 }
 
 // ---------------------------------------------------------------------------------------
-// Crowd
+// Crowd: instanced low-poly spectators. Per-vertex aPart picks the colour source
+// (0 shirt, 1 skin, 2 arms in shirt colour, 3 hair); arms swing up to cheer as the
+// excitement rises, everyone bobs, all in the vertex shader.
 
 const CROWD_DECL = /* glsl */ `
 uniform float uTime;
 uniform float uExcite;
 attribute float aSeed;
+attribute float aPart;
+attribute vec3 aSkin;
+const vec2 SHOULDER = vec2(0.55, 0.0);
+float crowdCheer() {
+  float th = fract(aSeed * 7.0);
+  return smoothstep(th - 0.1, th + 0.02, uExcite * 0.95);
+}
+float crowdArmAngle(float cheer) {
+  float wave = sin(uTime * (3.0 + fract(aSeed * 11.0) * 3.0) + aSeed * 6.2831) * 0.35;
+  float idle = 0.08 + 0.06 * sin(uTime * 0.7 + aSeed * 40.0);
+  return -mix(idle, 2.55 + wave, cheer);
+}
+vec2 crowdRot(vec2 v, float a) {
+  float c = cos(a), s = sin(a);
+  return vec2(c * v.x - s * v.y, s * v.x + c * v.y);
+}
+`;
+const CROWD_NORMAL = /* glsl */ `
+if (aPart > 1.5 && aPart < 2.5) {
+  float cheerN = crowdCheer();
+  objectNormal.yz = crowdRot(objectNormal.yz, crowdArmAngle(cheerN));
+  objectNormal.xy = crowdRot(objectNormal.xy, sign(position.x) * 0.35 * cheerN);
+}
 `;
 const CROWD_VERT = /* glsl */ `
+if (aPart > 1.5 && aPart < 2.5) {
+  float cheer = crowdCheer();
+  vec2 q = crowdRot(transformed.yz - SHOULDER, crowdArmAngle(cheer));
+  transformed.yz = q + SHOULDER;
+  vec2 piv = vec2(sign(position.x) * 0.2, 0.55);
+  transformed.xy = crowdRot(transformed.xy - piv, sign(position.x) * 0.35 * cheer) + piv;
+}
 float cPhase = aSeed * 6.2831;
 float cRate = 5.0 + fract(aSeed * 17.0) * 5.0;
-float cAmp = 0.015 + uExcite * (0.18 + 0.12 * fract(aSeed * 31.0));
+float cAmp = 0.012 + uExcite * (0.16 + 0.12 * fract(aSeed * 31.0));
 transformed.y += max(0.0, sin(uTime * cRate + cPhase)) * cAmp;
-transformed.y += uExcite * step(0.55, fract(aSeed * 7.0)) * 0.22 * position.y;
 `;
+const CROWD_COLOR = /* glsl */ `
+vec3 crowdHair = mix(vec3(0.03, 0.025, 0.02), vec3(0.32, 0.2, 0.1), fract(aSeed * 13.0));
+vColor.xyz = mix(vColor.xyz, aSkin, step(0.5, aPart) * step(aPart, 1.5));
+vColor.xyz = mix(vColor.xyz, crowdHair, step(2.5, aPart));
+`;
+
+/** Indexed merge of part geometries, tagging each vertex with its part id. */
+function mergeParts(parts: [THREE.BufferGeometry, number][]): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const nrm: number[] = [];
+  const part: number[] = [];
+  const index: number[] = [];
+  for (const [g, id] of parts) {
+    const base = pos.length / 3;
+    const p = g.getAttribute('position');
+    const n = g.getAttribute('normal');
+    for (let i = 0; i < p.count; i++) {
+      pos.push(p.getX(i), p.getY(i), p.getZ(i));
+      nrm.push(n.getX(i), n.getY(i), n.getZ(i));
+      part.push(id);
+    }
+    const idx = g.index;
+    if (idx) for (let i = 0; i < idx.count; i++) index.push(base + idx.getX(i));
+    else for (let i = 0; i < p.count; i++) index.push(base + i);
+    g.dispose();
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  out.setAttribute('aPart', new THREE.Float32BufferAttribute(part, 1));
+  out.setIndex(index);
+  return out;
+}
 
 export class Stadium {
   readonly group = new THREE.Group();
@@ -414,7 +478,8 @@ export class Stadium {
     this.add(sky);
 
     // --- Lights
-    const hemi = new THREE.HemisphereLight('#a9c1ff', '#24331f', 0.9);
+    // The renderer's environment map adds image-based fill, so the hemisphere stays modest.
+    const hemi = new THREE.HemisphereLight('#a9c1ff', '#24331f', 0.6);
     this.group.add(hemi);
     const sun = new THREE.DirectionalLight('#fff3e0', 2.4);
     sun.position.set(-14, 42, -10);
@@ -626,6 +691,37 @@ export class Stadium {
         new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: '#e8f1ff', emissiveIntensity: 1.6, side: THREE.DoubleSide }),
       ),
     );
+    // Floodlight halos along the ring: additive soft sprites, so the lights glow even
+    // without the bloom pass on lower quality settings.
+    {
+      const total = path[path.length - 1]!.s + Math.hypot(path[0]!.x - path[path.length - 1]!.x, path[0]!.z - path[path.length - 1]!.z);
+      const n = Math.floor(total / 5.5);
+      const glow: number[] = [];
+      for (let k = 0; k < n; k++) {
+        const pp = pointAt(path, (k + 0.5) * (total / n));
+        glow.push(pp.x + pp.nx * (dIn + 0.05), yRoofIn - 0.12, pp.z + pp.nz * (dIn + 0.05));
+      }
+      const gg = new THREE.BufferGeometry();
+      gg.setAttribute('position', new THREE.Float32BufferAttribute(glow, 3));
+      const dot = makeSoftDot();
+      this.disposables.push(dot);
+      const halos = new THREE.Points(
+        gg,
+        new THREE.PointsMaterial({
+          map: dot,
+          color: '#dce8ff',
+          size: 3.4,
+          sizeAttenuation: true,
+          transparent: true,
+          opacity: 0.55,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          fog: false,
+        }),
+      );
+      halos.renderOrder = 2;
+      this.add(halos);
+    }
 
     // --- Crowd (instanced voxel spectators, bob in the vertex shader)
     this.buildCrowd(path, quality.crowdDensity);
@@ -636,11 +732,19 @@ export class Stadium {
   }
 
   private buildCrowd(path: PathPoint[], density: number): void {
-    const body = new THREE.BoxGeometry(0.44, 0.56, 0.3);
-    body.translate(0, 0.28 + 0.05, 0);
-    const head = new THREE.BoxGeometry(0.22, 0.24, 0.22);
-    head.translate(0, 0.75, 0);
-    const geo = mergeBoxes([body, head]);
+    // ~90 triangles per spectator (thousands are drawn in one instanced call).
+    const torso = new THREE.CylinderGeometry(0.17, 0.2, 0.52, 6, 1, false);
+    torso.scale(1, 1, 0.8);
+    torso.translate(0, 0.32, 0);
+    const head = new THREE.SphereGeometry(0.105, 6, 4);
+    head.translate(0, 0.73, 0.01);
+    const hair = new THREE.SphereGeometry(0.112, 6, 2, 0, Math.PI * 2, 0, Math.PI * 0.42);
+    hair.translate(0, 0.738, -0.006);
+    const armL = new THREE.CylinderGeometry(0.045, 0.038, 0.42, 4, 1, true);
+    armL.translate(0.205, 0.55 - 0.21, 0);
+    const armR = armL.clone();
+    armR.translate(-0.41, 0, 0);
+    const geo = mergeParts([[torso, 0], [head, 1], [hair, 3], [armL, 2], [armR, 2]]);
     const total = path[path.length - 1]!.s + Math.hypot(path[0]!.x - path[path.length - 1]!.x, path[0]!.z - path[path.length - 1]!.z);
     const spacing = 0.62;
     const perRow = Math.floor(total / spacing);
@@ -664,11 +768,15 @@ export class Stadium {
       Object.assign(shader.uniforms, this.crowdUniforms);
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\n' + CROWD_DECL)
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + CROWD_VERT);
+        .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n' + CROWD_NORMAL)
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + CROWD_VERT)
+        .replace('#include <color_vertex>', '#include <color_vertex>\n' + CROWD_COLOR);
     };
-    mat.customProgramCacheKey = () => 'crowd-v1';
+    mat.customProgramCacheKey = () => 'crowd-v2';
     const mesh = new THREE.InstancedMesh(geo, mat, Math.max(1, spots.length));
     const seeds = new Float32Array(Math.max(1, spots.length));
+    const skins = new Float32Array(Math.max(1, spots.length) * 3);
+    const skinTones = ['#f1c27d', '#e0ac69', '#c68642', '#8d5524', '#ffdbac', '#a0673c', '#5c3a21'].map((h) => new THREE.Color(h));
     const palette = ['#e8e8e8', '#202020', '#c0392b', '#2c3e50', '#f1c40f', '#8e44ad', '#16a085', '#d35400', '#7f8c8d', '#2980b9'];
     const c = new THREE.Color();
     const m4 = new THREE.Matrix4();
@@ -689,8 +797,13 @@ export class Stadium {
       c.multiplyScalar(0.7 + rand() * 0.4);
       mesh.setColorAt(i, c);
       seeds[i] = rand();
+      const sk = skinTones[Math.floor(rand() * skinTones.length)]!;
+      skins[i * 3] = sk.r;
+      skins[i * 3 + 1] = sk.g;
+      skins[i * 3 + 2] = sk.b;
     });
     geo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 1));
+    geo.setAttribute('aSkin', new THREE.InstancedBufferAttribute(skins, 3));
     mesh.count = spots.length;
     mesh.frustumCulled = false;
     this.add(mesh);
@@ -742,19 +855,4 @@ function pointAt(path: PathPoint[], s: number): PathPoint {
     }
   }
   return path[0]!;
-}
-
-/** Merge non-indexed-compatible box geometries (positions + normals) into one. */
-function mergeBoxes(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
-  const pos: number[] = [];
-  const nrm: number[] = [];
-  for (const g0 of geos) {
-    const g = g0.index ? g0.toNonIndexed() : g0;
-    pos.push(...(g.attributes.position!.array as Float32Array));
-    nrm.push(...(g.attributes.normal!.array as Float32Array));
-  }
-  const out = new THREE.BufferGeometry();
-  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  out.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
-  return out;
 }

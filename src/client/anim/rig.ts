@@ -1,27 +1,13 @@
-// Procedural articulated athlete: a joint hierarchy of Object3Ds with sculpted primitive
-// meshes (tapered limbs, shaped torso, head with hair, boots). Shared geometries; per-kit
-// materials. The animator writes anatomical angles which `applyPose` maps to Euler angles.
+// Procedural articulated athlete: a joint hierarchy of Object3Ds carrying sculpted loft
+// meshes (anim/bodyParts.ts) with painted kit and face textures (render/kitTextures.ts).
+// Geometries are shared between rigs; materials and textures are per player. The animator
+// writes anatomical angles which `applyPose` maps to Euler angles.
 
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { bodyGeometries, hairGeometry, RIG, type HairStyle } from './bodyParts';
 import { J, JOINT_COUNT, R_FWD, R_HEIGHT, R_PITCH, R_ROLL, R_SIDE, R_YAW, type Pose } from './pose';
 
-/** Segment lengths (m). Standing hip-joint height ~0.95. */
-export const RIG = {
-  thigh: 0.45,
-  shin: 0.43,
-  ankle: 0.075,
-  hipHalfWidth: 0.1,
-  hipDrop: 0.05,
-  pelvisHeight: 0.98,
-  spine: 0.2,
-  chest: 0.26,
-  neck: 0.1,
-  shoulderHalfWidth: 0.2,
-  shoulderDrop: 0.05,
-  upperArm: 0.29,
-  foreArm: 0.27,
-};
+export { RIG };
 
 export interface Kit {
   shirt: string;
@@ -34,77 +20,14 @@ export interface Kit {
   gloves?: string;
 }
 
-interface Geos {
-  pelvis: THREE.BufferGeometry;
-  belly: THREE.BufferGeometry;
-  chest: THREE.BufferGeometry;
-  neck: THREE.BufferGeometry;
-  head: THREE.BufferGeometry;
-  hair: THREE.BufferGeometry;
-  nose: THREE.BufferGeometry;
-  ear: THREE.BufferGeometry;
-  sleeve: THREE.BufferGeometry;
-  upperArm: THREE.BufferGeometry;
-  foreArm: THREE.BufferGeometry;
-  hand: THREE.BufferGeometry;
-  thigh: THREE.BufferGeometry;
-  shortsLeg: THREE.BufferGeometry;
-  shin: THREE.BufferGeometry;
-  sock: THREE.BufferGeometry;
-  boot: THREE.BufferGeometry;
-  joint: THREE.BufferGeometry;
-  number: THREE.BufferGeometry;
-}
-
-let geos: Geos | null = null;
-
-/** Tapered limb along -Y from the joint (radius r0 at top, r1 at bottom). */
-function limb(len: number, r0: number, r1: number, seg = 10): THREE.BufferGeometry {
-  const g = new THREE.CylinderGeometry(r0, r1, len, seg, 1);
-  g.translate(0, -len / 2, 0);
-  return g;
-}
-
-function sharedGeos(): Geos {
-  if (geos) return geos;
-  const pelvis = new RoundedBoxGeometry(0.3, 0.2, 0.2, 3, 0.07);
-  pelvis.translate(0, -0.02, 0);
-  const belly = new THREE.CylinderGeometry(0.15, 0.14, RIG.spine + 0.04, 12);
-  belly.scale(1.05, 1, 0.75);
-  belly.translate(0, RIG.spine / 2, 0);
-  const chest = new THREE.CylinderGeometry(0.2, 0.15, RIG.chest + 0.04, 14);
-  chest.scale(1, 1, 0.62);
-  chest.translate(0, RIG.chest / 2, 0);
-  const neck = new THREE.CylinderGeometry(0.052, 0.06, RIG.neck + 0.04, 10);
-  neck.translate(0, RIG.neck / 2, 0);
-  const head = new THREE.SphereGeometry(0.108, 20, 16);
-  head.scale(0.92, 1.12, 1);
-  head.translate(0, 0.115, 0.005);
-  const hair = new THREE.SphereGeometry(0.114, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.52);
-  hair.scale(0.95, 1.12, 1.04);
-  hair.rotateX(-0.25);
-  hair.translate(0, 0.13, -0.008);
-  const nose = new THREE.ConeGeometry(0.018, 0.04, 6);
-  nose.rotateX(Math.PI / 2);
-  nose.translate(0, 0.1, 0.108);
-  const ear = new THREE.SphereGeometry(0.025, 8, 6);
-  ear.scale(0.5, 1, 0.8);
-  const sleeve = limb(0.13, 0.066, 0.06, 10);
-  const upperArm = limb(RIG.upperArm, 0.05, 0.042);
-  const foreArm = limb(RIG.foreArm, 0.042, 0.032);
-  const hand = new RoundedBoxGeometry(0.06, 0.1, 0.035, 2, 0.015);
-  hand.translate(0, -0.05, 0);
-  const thigh = limb(RIG.thigh, 0.085, 0.058, 12);
-  const shortsLeg = limb(0.24, 0.1, 0.092, 12);
-  const shin = limb(RIG.shin, 0.056, 0.038, 10);
-  const sock = limb(0.27, 0.06, 0.043, 10);
-  sock.translate(0, -0.15, 0);
-  const boot = new RoundedBoxGeometry(0.095, 0.075, 0.25, 3, 0.03);
-  boot.translate(0, -0.04, 0.055);
-  const joint = new THREE.SphereGeometry(1, 10, 8);
-  const number = new THREE.PlaneGeometry(0.2, 0.2);
-  geos = { pelvis, belly, chest, neck, head, hair, nose, ear, sleeve, upperArm, foreArm, hand, thigh, shortsLeg, shin, sock, boot, joint, number };
-  return geos;
+export interface Looks {
+  /** Painted shirt (pattern, crest, name and number). */
+  shirt: THREE.Texture;
+  /** Painted face on the head's skin tone. */
+  face: THREE.Texture;
+  hair: HairStyle;
+  /** Boot sole/stripe accent colour. */
+  bootAccent: string;
 }
 
 const LIMB_SIGN: Record<number, number> = {
@@ -129,30 +52,37 @@ export class Rig {
   readonly joints: THREE.Object3D[] = [];
   readonly materials: THREE.MeshStandardMaterial[] = [];
   private readonly shirtMat: THREE.MeshStandardMaterial;
+  private readonly sleeveMat: THREE.MeshStandardMaterial;
   private readonly gloveMat: THREE.MeshStandardMaterial;
   private readonly skinHandMat: THREE.MeshStandardMaterial;
   private readonly hands: THREE.Mesh[] = [];
+  private readonly textures = new Set<THREE.Texture>();
   /** World-space helpers for effects (ball-holding, foot contact). */
   readonly handR: THREE.Object3D;
   readonly footR: THREE.Object3D;
   readonly headNode: THREE.Object3D;
 
-  constructor(kit: Kit, numberTex: THREE.Texture | null, scale = 1) {
-    const g = sharedGeos();
-    const mat = (color: string, rough = 0.7): THREE.MeshStandardMaterial => {
-      const m = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: 0 });
+  constructor(kit: Kit, looks: Looks, scale = 1) {
+    const g = bodyGeometries();
+    const mat = (params: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial => {
+      const m = new THREE.MeshStandardMaterial({ metalness: 0, ...params });
       this.materials.push(m);
       return m;
     };
-    this.shirtMat = mat(kit.shirt, 0.62);
-    const trim = mat(kit.trim, 0.6);
-    const shorts = mat(kit.shorts, 0.65);
-    const socks = mat(kit.socks, 0.7);
-    const skin = mat(kit.skin, 0.55);
-    const hair = mat(kit.hair, 0.85);
-    const boots = mat(kit.boots, 0.4);
+    this.textures.add(looks.shirt);
+    this.textures.add(looks.face);
+    this.shirtMat = mat({ map: looks.shirt, roughness: 0.68 });
+    this.sleeveMat = mat({ color: kit.shirt, roughness: 0.68 });
+    const trim = mat({ color: kit.trim, roughness: 0.6 });
+    const shorts = mat({ color: kit.shorts, roughness: 0.66 });
+    const socks = mat({ color: kit.socks, roughness: 0.78 });
+    const skin = mat({ color: kit.skin, roughness: 0.52 });
+    const face = mat({ map: looks.face, roughness: 0.52 });
+    const hair = mat({ color: kit.hair, roughness: 0.82 });
+    const boots = mat({ color: kit.boots, roughness: 0.35, metalness: 0.05 });
+    const accent = mat({ color: looks.bootAccent, roughness: 0.45 });
     this.skinHandMat = skin;
-    this.gloveMat = mat(kit.gloves ?? '#d8ff3a', 0.6);
+    this.gloveMat = mat({ color: kit.gloves ?? '#d8ff3a', roughness: 0.6 });
 
     const mk = (geo: THREE.BufferGeometry, m: THREE.Material, parent: THREE.Object3D, cast = true): THREE.Mesh => {
       const mesh = new THREE.Mesh(geo, m);
@@ -170,44 +100,27 @@ export class Rig {
     this.root.add(this.body);
     this.root.scale.setScalar(scale);
     const pelvis = node(this.body, 0, RIG.pelvisHeight, 0);
-    mk(g.pelvis, shorts, pelvis);
+    mk(g.shorts, shorts, pelvis);
     const spine = node(pelvis, 0, 0.06, 0);
     mk(g.belly, this.shirtMat, spine);
     const chest = node(spine, 0, RIG.spine, 0);
     mk(g.chest, this.shirtMat, chest);
-    // Collar trim.
-    const collar = mk(new THREE.TorusGeometry(0.065, 0.014, 6, 16), trim, chest, false);
-    collar.rotation.x = Math.PI / 2;
-    collar.position.set(0, RIG.chest + 0.02, 0);
-    if (numberTex) {
-      const numMat = new THREE.MeshStandardMaterial({ map: numberTex, transparent: true, roughness: 0.6, depthWrite: false });
-      this.materials.push(numMat);
-      const num = new THREE.Mesh(g.number, numMat);
-      num.position.set(0, RIG.chest * 0.55, -0.098);
-      num.rotation.y = Math.PI;
-      chest.add(num);
-    }
+    mk(g.collar, trim, chest, false);
     const neck = node(chest, 0, RIG.chest, 0);
     mk(g.neck, skin, neck);
     const head = node(neck, 0, RIG.neck, 0);
-    mk(g.head, skin, head);
-    mk(g.hair, hair, head);
-    mk(g.nose, skin, head, false);
-    for (const sx of [-1, 1]) {
-      const e = mk(g.ear, skin, head, false);
-      e.position.set(sx * 0.1, 0.11, 0);
-    }
+    mk(g.head, face, head);
+    mk(g.headSkin, skin, head, false);
+    const hairGeo = hairGeometry(looks.hair);
+    if (hairGeo) mk(hairGeo, hair, head);
 
     const arm = (side: number): [THREE.Object3D, THREE.Object3D, THREE.Object3D] => {
       // side: +1 = left (+X), -1 = right (-X).
       const sh = node(chest, side * RIG.shoulderHalfWidth, RIG.chest - RIG.shoulderDrop, 0);
-      const shoulderBall = mk(g.joint, this.shirtMat, sh);
-      shoulderBall.scale.setScalar(0.068);
-      mk(g.sleeve, this.shirtMat, sh);
+      mk(g.sleeve, this.sleeveMat, sh);
+      mk(g.sleeveHem, trim, sh, false);
       mk(g.upperArm, skin, sh);
       const el = node(sh, 0, -RIG.upperArm, 0);
-      const elb = mk(g.joint, skin, el, false);
-      elb.scale.setScalar(0.042);
       mk(g.foreArm, skin, el);
       const hand = mk(g.hand, skin, el);
       hand.position.y = -RIG.foreArm;
@@ -218,13 +131,14 @@ export class Rig {
       const hip = node(pelvis, side * RIG.hipHalfWidth, -RIG.hipDrop, 0);
       mk(g.thigh, skin, hip);
       mk(g.shortsLeg, shorts, hip);
+      mk(g.shortsHem, trim, hip, false);
       const knee = node(hip, 0, -RIG.thigh, 0);
-      const kb = mk(g.joint, skin, knee, false);
-      kb.scale.setScalar(0.058);
       mk(g.shin, skin, knee);
       mk(g.sock, socks, knee);
+      mk(g.sockBand, trim, knee, false);
       const ankle = node(knee, 0, -RIG.shin, 0);
       mk(g.boot, boots, ankle);
+      mk(g.sole, accent, ankle, false);
       return [hip, knee, ankle];
     };
     const [shL, elL] = arm(1);
@@ -254,12 +168,20 @@ export class Rig {
     this.headNode = head;
   }
 
+  /** Goalkeeper gloves: bulkier, coloured hands. */
   setGloves(on: boolean): void {
-    for (const h of this.hands) h.material = on ? this.gloveMat : this.skinHandMat;
+    for (const h of this.hands) {
+      h.material = on ? this.gloveMat : this.skinHandMat;
+      h.scale.setScalar(on ? 1.28 : 1);
+    }
   }
 
-  setShirtColor(color: string): void {
-    this.shirtMat.color.set(color);
+  /** Swaps the painted shirt (e.g. outfield ↔ keeper kit) and the plain sleeve colour. */
+  setShirt(texture: THREE.Texture, sleeveColor: string): void {
+    this.textures.add(texture);
+    this.shirtMat.map = texture;
+    this.shirtMat.needsUpdate = true;
+    this.sleeveMat.color.set(sleeveColor);
   }
 
   applyPose(p: Pose): void {
@@ -282,10 +204,8 @@ export class Rig {
   }
 
   dispose(): void {
-    for (const m of this.materials) {
-      m.map?.dispose();
-      m.dispose();
-    }
+    for (const m of this.materials) m.dispose();
+    for (const t of this.textures) t.dispose();
     this.root.removeFromParent();
   }
 }
