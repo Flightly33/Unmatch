@@ -1,0 +1,166 @@
+// Possession and dribbling. A controlled ball is steered by a critically-damped spring toward
+// a point in front of the carrier's feet — it stays a physical object (it can be blocked by
+// bodies, pinned against walls, knocked loose) rather than being glued to the player.
+
+import { wallDistance, type SdfOut } from './arena';
+import { BALL, CONTROL } from './config';
+import { cannotControl } from './player';
+import type { KickKind, PlayerState, World } from './types';
+
+const R = BALL.radius;
+const sdf: SdfOut = { nx: 0, nz: 0 };
+
+export function registerTouch(w: World, p: PlayerState, kind: KickKind | 'none'): void {
+  const b = w.ball;
+  if (b.lastTouch !== p.id) {
+    b.prevTouch = b.lastTouch;
+    b.prevTouchTeam = b.lastTouchTeam;
+    b.lastTouch = p.id;
+    b.lastTouchTeam = p.team;
+  }
+  if (kind !== 'none') {
+    b.lastKick = kind;
+    b.lastKickTime = w.time;
+  }
+  if (b.shotBy !== -1 && b.shotBy !== p.id) {
+    b.shotBy = -1;
+    b.shotOnTarget = false;
+  }
+}
+
+export function releaseBall(w: World): void {
+  w.ball.owner = -1;
+  w.ball.held = false;
+  w.ball.ownerT = 0;
+}
+
+const isPassKind = (k: string): boolean => k === 'pass' || k === 'lob' || k === 'throw';
+
+export function gainPossession(w: World, p: PlayerState): void {
+  const b = w.ball;
+  // Pass completion / interception bookkeeping before the touch is registered.
+  if (b.lastTouch >= 0 && b.lastTouch !== p.id && isPassKind(b.lastKick) && w.time - b.lastKickTime < 6) {
+    const passer = w.players[b.lastTouch];
+    if (passer) {
+      if (passer.team === p.team) passer.stats.passesCompleted++;
+      else p.stats.interceptions++;
+    }
+  }
+  b.owner = p.id;
+  b.ownerT = 0;
+  b.held = false;
+  p.stats.touches++;
+  registerTouch(w, p, 'none');
+  w.events.push({ type: 'control', player: p.id });
+}
+
+const isKickAction = (a: string): boolean =>
+  a === 'shoot' || a === 'pass' || a === 'lob' || a === 'flick' || a === 'push';
+
+/** Where the dribbled ball wants to be. */
+export function dribbleTarget(w: World, p: PlayerState, out: { x: number; z: number }): void {
+  const s = Math.sqrt(p.vel.x * p.vel.x + p.vel.z * p.vel.z);
+  const lead =
+    p.chargeKind !== 'none' || isKickAction(p.action)
+      ? CONTROL.dribbleLeadCharging
+      : CONTROL.dribbleLeadBase + CONTROL.dribbleLeadPerSpeed * s;
+  const fx = Math.sin(p.yaw);
+  const fz = Math.cos(p.yaw);
+  // Slightly toward the right foot so the ball doesn't sit dead-center under the body.
+  const rx = -fz;
+  const rz = fx;
+  let tx = p.pos.x + fx * lead + rx * 0.06;
+  let tz = p.pos.z + fz * lead + rz * 0.06;
+  // Never ask the ball to go through a wall.
+  const d = wallDistance(w.arena, tx, tz, sdf);
+  if (d < R + 0.04) {
+    const push = R + 0.04 - d;
+    tx -= sdf.nx * push;
+    tz -= sdf.nz * push;
+  }
+  out.x = tx;
+  out.z = tz;
+}
+
+const tgt = { x: 0, z: 0 };
+
+/** Before the ball substeps: steer a dribbled ball, or pin a held ball to the keeper's hands. */
+export function applyPossessionForces(w: World, dt: number): void {
+  const b = w.ball;
+  if (b.owner < 0) return;
+  const p = w.players[b.owner]!;
+  if (b.held) {
+    const fx = Math.sin(p.yaw);
+    const fz = Math.cos(p.yaw);
+    b.pos.x = p.pos.x + fx * 0.34;
+    b.pos.y = p.pos.y + 1.12;
+    b.pos.z = p.pos.z + fz * 0.34;
+    b.vel.x = p.vel.x;
+    b.vel.y = p.vel.y;
+    b.vel.z = p.vel.z;
+    b.spin.x = b.spin.y = b.spin.z = 0;
+    b.onGround = false;
+    return;
+  }
+  dribbleTarget(w, p, tgt);
+  const k = p.sprinting ? CONTROL.dribbleSpringSprint : CONTROL.dribbleSpring;
+  const dvx0 = p.vel.x + (tgt.x - b.pos.x) * k - b.vel.x;
+  const dvz0 = p.vel.z + (tgt.z - b.pos.z) * k - b.vel.z;
+  const dv = Math.sqrt(dvx0 * dvx0 + dvz0 * dvz0);
+  const maxDv = CONTROL.dribbleMaxAccel * dt;
+  const f = dv > maxDv ? maxDv / dv : 1;
+  b.vel.x += dvx0 * f;
+  b.vel.z += dvz0 * f;
+  // Keep a dribbled ball low: kill upward bounce.
+  if (b.pos.y > R + 0.02 && b.vel.y > 0) b.vel.y *= 0.5;
+}
+
+/** Owner loses the ball when disabled or when it gets away from them. */
+function ownerDisabled(p: PlayerState): boolean {
+  const a = p.action;
+  return a === 'slide' || a === 'getup' || a === 'knockdown' || a === 'dive' || a === 'gkDive' || a === 'strike';
+}
+
+/** After the ball substeps: possession loss and gain. */
+export function updateControl(w: World, dt: number): void {
+  const b = w.ball;
+  if (b.owner >= 0) {
+    const o = w.players[b.owner]!;
+    b.ownerT += dt;
+    if (b.held) {
+      if (!o.isGK) releaseBall(w);
+      return;
+    }
+    dribbleTarget(w, o, tgt);
+    const dx = b.pos.x - tgt.x;
+    const dz = b.pos.z - tgt.z;
+    if (ownerDisabled(o) || dx * dx + dz * dz > CONTROL.loseDistance ** 2 || b.pos.y > CONTROL.loseHeight) {
+      releaseBall(w);
+    }
+    return;
+  }
+
+  let best: PlayerState | null = null;
+  let bestD = Infinity;
+  for (const p of w.players) {
+    if (cannotControl(p)) continue;
+    const cx = p.pos.x + Math.sin(p.yaw) * CONTROL.controlOffset;
+    const cz = p.pos.z + Math.cos(p.yaw) * CONTROL.controlOffset;
+    const dx = b.pos.x - cx;
+    const dz = b.pos.z - cz;
+    const dxz = Math.sqrt(dx * dx + dz * dz);
+    const reach = CONTROL.reach + (p.stance ? CONTROL.stanceReachBonus : 0);
+    if (dxz > reach || b.pos.y - p.pos.y > CONTROL.maxHeight) continue;
+    const rvx = b.vel.x - p.vel.x;
+    const rvy = b.vel.y - p.vel.y;
+    const rvz = b.vel.z - p.vel.z;
+    const rel = Math.sqrt(rvx * rvx + rvy * rvy + rvz * rvz);
+    const lim = p.stance ? CONTROL.stanceMaxRelSpeed : p.isGK ? CONTROL.gkMaxRelSpeed : CONTROL.maxRelSpeed;
+    if (rel > lim) continue;
+    if (dxz < bestD) {
+      bestD = dxz;
+      best = p;
+    }
+  }
+  if (best) gainPossession(w, best);
+}

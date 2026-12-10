@@ -1,0 +1,9 @@
+{
+  "//": "The simulation must stay engine-agnostic so it can run on the Node multiplayer server. No DOM, no three.js.",
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2022"],
+    "types": []
+  },
+  "include": ["src/sim"]
+}
