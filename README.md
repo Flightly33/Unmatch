@@ -147,11 +147,55 @@ tool, and the sim boundary makes it possible to swap in.
   to test a running build. Playwright isn't a dependency; install it with
   `npm i -D playwright && npx playwright install chromium`.
 
-## Deploying
+## Play it or publish it
 
-`npm run build` produces a fully static site in `dist/`, with relative paths so it also works
-from a sub-folder. It needs no server, API keys or environment variables. Any static host
-works: Netlify, Vercel, Cloudflare Pages, GitHub Pages or S3.
+### Open it on your computer
+
+- **While developing:** `npm install`, then `npm run dev`, then open http://localhost:5173.
+- **The finished build:** `npm run build`, then `npm run preview`, then open
+  http://localhost:4173.
+- **Don't double-click `dist/index.html`.** Browsers block the game's script when a page is
+  opened straight from disk, so you get a blank loading screen. Serve the folder instead,
+  for example with `npx serve dist` or `python3 -m http.server 8080 --directory dist`.
+
+### Publish on Netlify
+
+`npm run build` writes the complete site to `dist/`: `index.html`, an `assets/` folder and a
+`_headers` file. It needs no server, keys or environment variables.
+The `_headers` file is inside the folder, so drag-and-drop deploys get it too. It sets
+long-term caching for the build files and a few safety headers.
+
+**Option A: drag and drop (quickest, no Git).**
+
+1. Log in to Netlify, or sign up for free, first. If you drop without an account, the site
+   is password-protected and is deleted soon unless you claim it.
+2. Run `npm run build`.
+3. Open https://app.netlify.com/drop and drag the `dist` folder onto the page.
+4. Netlify gives you an address like `https://some-random-name.netlify.app`. You can rename
+   it in the site's settings (look for "change site/project name").
+5. To update the site later, rebuild and drag the new `dist` folder onto that site's
+   **Deploys** page. The address stays the same.
+
+**Option B: connect GitHub (automatic deploys on every push).**
+
+1. In Netlify, choose **Add new project → Import an existing project → GitHub** and pick
+   this repository.
+2. Netlify reads `netlify.toml`, which sets the build command (`npm run build`), the
+   publish folder (`dist`) and Node 22. Confirm and deploy.
+3. Netlify deploys the default branch. You can pick a different production branch in the
+   site's build settings.
+
+**Option C: Netlify CLI.**
+
+```bash
+npx netlify-cli login
+```
+```bash
+npm run build && npx netlify-cli deploy --prod --dir=dist
+```
+
+Any other static host works too: Vercel, Cloudflare Pages, GitHub Pages or S3. Build
+paths are relative, so the game also runs from a sub-folder.
 
 There is **no multiplayer backend yet**. Deploying the frontend gives you the offline game
 against AI. When the multiplayer server is built (Stage 4), it will be a separate Node

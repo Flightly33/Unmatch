@@ -1,0 +1,11 @@
+# Netlify settings, used when Netlify builds the site from this Git repository.
+# (Drag-and-drop deploys skip the build and publish the dropped folder as it is;
+# response headers for both kinds of deploy live in public/_headers.)
+
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  # The version the game is built and tested with. Netlify's image defaults to newer.
+  NODE_VERSION = "22"

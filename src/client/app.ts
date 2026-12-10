@@ -57,6 +57,8 @@ export class App {
   private readonly projV = new THREE.Vector3();
   private readonly camFwd = new THREE.Vector3();
   private lastPhase = '';
+  /** Subtitle under the kickoff countdown ("Azure vs Blaze", golden goal note); '' when none. */
+  private kickoffNote = '';
   /** Debug: keep rendering/animating but stop advancing the sim (pose inspection). */
   debugFreeze = false;
   /** Test hook: overrides the human's input when set (used by automated browser tests). */
@@ -178,6 +180,9 @@ export class App {
     this.input.enabled = true;
     this.input.requestPointerLock();
     if (opts.mode === 'freeplay') this.hud.banner('FREE PLAY', 'B ball · N cross · H controls', 'info', 2200);
+    // Shown under the first countdown instead of a separate KICK OFF banner, which used to
+    // push the countdown back so that GO! appeared after play had already started.
+    this.kickoffNote = opts.mode === 'match' ? `${BRAND.teams[0].name} vs ${BRAND.teams[1].name}` : '';
   }
 
   startMatch(s: MatchSetup): void {
@@ -411,7 +416,6 @@ export class App {
   private handlePhase(w: World): void {
     const ph = w.match.phase;
     if (ph !== this.lastPhase) {
-      const prev = this.lastPhase;
       this.lastPhase = ph;
       const s = this.session!;
       const me = s.humanId >= 0 ? w.players[s.humanId] : undefined;
@@ -421,7 +425,6 @@ export class App {
             this.camRig.setMode('follow');
             this.camRig.faceYaw(attackSign(me.team) < 0 ? Math.PI : 0);
           }
-          if (prev === '' && this.state === 'playing') this.hud.banner('KICK OFF', `${BRAND.teams[0].name} vs ${BRAND.teams[1].name}`, 'info', 1400);
         }
       } else if (ph === 'goal') {
         this.camRig.setMode('orbit');
@@ -549,12 +552,14 @@ export class App {
         case 'whistle':
           if (!inMenu) this.audio.whistle(e.kind === 'end' ? 'triple' : e.kind === 'goal' ? 'long' : 'short');
           if (!inMenu && e.kind === 'kickoff') this.hud.banner('GO!', '', 'count go', 700);
-          if (!inMenu && e.kind === 'overtime') this.hud.banner('GOLDEN GOAL', 'Next goal wins', 'info', 2200);
+          if (e.kind === 'kickoff') this.kickoffNote = '';
+          // Overtime restarts with a kickoff countdown; the note rides under its numbers.
+          if (e.kind === 'overtime') this.kickoffNote = 'Golden goal · next goal wins';
           break;
         case 'countdown':
           if (!inMenu) {
             this.audio.beep(false);
-            this.hud.banner(String(e.n), '', 'count', 850);
+            this.hud.banner(String(e.n), this.kickoffNote, 'count', 850);
           }
           break;
         case 'whiff':

@@ -162,6 +162,12 @@ export class Hud {
   }
 
   banner(big: string, sub = '', cls = 'info', ms = 1600): void {
+    // Countdown and goal banners must show the moment they happen: they cut off the current
+    // banner and drop anything still queued (a stale POST! or SAVE! is not worth the delay).
+    if (cls.startsWith('count') || cls.startsWith('goal')) {
+      this.bannerQueue.length = 0;
+      this.bannerUntil = 0;
+    }
     this.bannerQueue.push({ big, sub, cls, ms });
   }
 

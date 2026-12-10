@@ -149,8 +149,9 @@ async function main() {
       });
       await waitFor(page, (s) => s.score[0] >= 1, 'a free play goal', 15000);
       await page.evaluate(() => (window.__unmatch.app.testInput = () => {}));
-      const banner = await page.locator('#ui').innerText();
-      assert(/GOAL/i.test(banner), 'no GOAL banner after scoring');
+      // The goal banner cuts in front of anything else (e.g. the FREE PLAY intro).
+      await page.waitForFunction(() => /GOAL/.test(document.querySelector('.banner.show .big')?.textContent ?? ''), null, { timeout: 3000 })
+        .catch(() => { throw new Error('no GOAL banner within 3 s of scoring'); });
     });
 
     await step('pause menu via Esc, then quit to main menu', async () => {
@@ -173,6 +174,14 @@ async function main() {
       await menuButton(page, 'Kick Off').click();
       const k = await waitFor(page, (s) => s.appState === 'playing' && s.players === 2, '1v1 session');
       assert(k.phase === 'kickoff', `expected kickoff phase, got ${k.phase}`);
+      // The countdown itself carries the matchup line; no separate banner may delay it.
+      const cd = await page.waitForFunction(() => {
+        const big = document.querySelector('.banner.show .big')?.textContent ?? '';
+        const sub = document.querySelector('.banner.show .sub')?.textContent ?? '';
+        return /^[123]$/.test(big) ? { big, sub } : null;
+      }, null, { timeout: 4000 }).then((h) => h.jsonValue()).catch(() => null);
+      assert(cd, 'no countdown number shown during kickoff');
+      assert(/ vs /.test(cd.sub), `countdown is missing the matchup line (sub: "${cd.sub}")`);
       await page.evaluate(() => (window.__unmatch.app.testInput = () => {}));
       const p = await waitFor(page, (s) => s.phase === 'playing', 'play after kickoff', 15000);
       await page.waitForTimeout(1500);
