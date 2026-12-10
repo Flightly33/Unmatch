@@ -916,3 +916,240 @@ table.stats tr.me td {
   color: var(--muted);
   font-size: 11px;
 }
+
+/* ---------------------------------------------------------------------------------------
+   Online: server line, three-way setup, room lobby, toasts, HUD connection badge */
+#menu.screen-online,
+#menu.screen-connecting,
+#menu.screen-lobby {
+  background: rgba(5, 9, 22, 0.66);
+  backdrop-filter: blur(3px);
+}
+.panel code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.06);
+  padding: 2px 6px;
+  border-radius: 6px;
+  word-break: break-all;
+}
+.srv-status.ok {
+  color: var(--accent2);
+}
+.srv-status.bad {
+  color: var(--danger);
+}
+.panel .error {
+  color: #ffd2d8;
+  background: rgba(255, 90, 110, 0.14);
+  border: 1px solid rgba(255, 90, 110, 0.45);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 14px;
+}
+.online-cols {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+  margin-top: 8px;
+}
+.online-cols > div {
+  display: flex;
+  flex-direction: column;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(140, 180, 255, 0.12);
+  border-radius: 12px;
+  padding: 14px;
+}
+.online-cols .note {
+  flex: 0 0 auto;
+  margin: 0 0 12px;
+}
+.online-cols .row {
+  margin-top: auto;
+  padding-top: 14px;
+}
+.online-cols .row .btn {
+  width: 100%;
+}
+input.text {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(140, 180, 255, 0.25);
+  background: rgba(0, 0, 0, 0.3);
+  color: var(--text);
+  font: inherit;
+  user-select: text;
+  width: 100%;
+}
+input.text.code {
+  font-size: 24px;
+  font-weight: 900;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  text-align: center;
+}
+.set-row input.text {
+  width: 220px;
+}
+.server-box input.text {
+  margin-top: 4px;
+}
+.room-code {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(77, 225, 255, 0.08);
+  border: 1px solid rgba(77, 225, 255, 0.3);
+}
+.room-code .lbl {
+  color: var(--muted);
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.room-code .code {
+  font-size: 34px;
+  font-weight: 900;
+  letter-spacing: 0.22em;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  margin-right: auto;
+}
+.room-code .btn {
+  padding: 8px 12px;
+  font-size: 14px;
+}
+.lobby-cols {
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin-top: 6px;
+}
+.lobby-team {
+  border-radius: 12px;
+  padding: 12px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--tc) 16%, transparent), rgba(255, 255, 255, 0.02));
+  border: 1px solid color-mix(in srgb, var(--tc) 45%, transparent);
+}
+.lobby-team h3 {
+  color: var(--tc);
+  margin-top: 0;
+}
+.lobby-team .slot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 9px 10px;
+  margin-top: 6px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.22);
+  font-weight: 700;
+}
+.lobby-team .slot.bot {
+  color: var(--muted);
+  font-weight: 500;
+}
+.lobby-team .slot.me {
+  outline: 2px solid var(--accent);
+}
+.lobby-team .slot.away {
+  opacity: 0.6;
+}
+.lobby-team .slot .tag {
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+}
+.lobby-team .row {
+  margin-top: 10px;
+}
+.lobby-status {
+  margin: 16px 0 0;
+  font-weight: 700;
+  color: var(--accent);
+}
+.spinner::before {
+  content: '';
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 8px;
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  border-right-color: transparent;
+  vertical-align: -1px;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+#toasts {
+  position: absolute;
+  top: 74px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+  z-index: 30;
+}
+#toasts .toast {
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(8, 14, 32, 0.88);
+  border: 1px solid rgba(140, 180, 255, 0.25);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  animation: toast-in 0.2s ease-out;
+  transition: opacity 0.4s;
+}
+#toasts .toast.out {
+  opacity: 0;
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+.netbadge {
+  position: absolute;
+  top: 28px;
+  right: 12px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--accent2);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+.netbadge.warn {
+  color: #ffd166;
+}
+.netbadge.bad {
+  color: var(--danger);
+}
+.reconnecting {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(5, 9, 22, 0.55);
+  font-size: 22px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+@media (max-width: 760px) {
+  .online-cols,
+  .lobby-cols {
+    grid-template-columns: 1fr;
+  }
+}

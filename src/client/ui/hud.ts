@@ -26,6 +26,8 @@ export interface HudFrame {
   freeplay: boolean;
   ballCam: boolean;
   gamepad: boolean;
+  /** Online matches only: round-trip time and whether the connection is being restored. */
+  net?: { ping: number; reconnecting: boolean } | null;
 }
 
 const RING_LEN = 2 * Math.PI * 21;
@@ -55,6 +57,8 @@ export class Hud {
   private readonly practice: HTMLElement;
   private readonly camTag: HTMLElement;
   private readonly help: HTMLElement;
+  private readonly netEl: HTMLElement;
+  private readonly reconnectEl: HTMLElement;
   private bannerUntil = 0;
   private bannerQueue: { big: string; sub: string; cls: string; ms: number }[] = [];
   private bindings: Bindings;
@@ -108,6 +112,8 @@ export class Hud {
       h('span', {}, 'Esc  menu'),
     );
     this.help = h('div', { class: 'help-overlay' });
+    this.netEl = h('div', { class: 'netbadge' });
+    this.reconnectEl = h('div', { class: 'reconnecting' }, h('span', { class: 'spinner' }, 'Connection lost · reconnecting'));
     this.root = h(
       'div',
       { id: 'hud' },
@@ -129,6 +135,8 @@ export class Hud {
       this.camTag,
       this.practice,
       this.help,
+      this.netEl,
+      this.reconnectEl,
     );
     parent.append(this.root);
     this.setControls(bindings, 'simple');
@@ -350,6 +358,15 @@ export class Hud {
 
     show(this.fpsEl, f.showFps);
     if (f.showFps) setText(this.fpsEl, `${f.fps.toFixed(0)} FPS`);
+
+    const net = f.net;
+    show(this.netEl, !!net);
+    show(this.reconnectEl, !!net?.reconnecting);
+    if (net) {
+      setText(this.netEl, net.reconnecting ? 'OFFLINE' : `ONLINE · ${Math.round(net.ping)} ms`);
+      const cls = `netbadge${net.reconnecting || net.ping > 250 ? ' bad' : net.ping > 120 ? ' warn' : ''}`;
+      if (this.netEl.className !== cls) this.netEl.className = cls;
+    }
   }
 
   dispose(): void {

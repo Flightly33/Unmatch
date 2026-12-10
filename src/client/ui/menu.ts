@@ -16,6 +16,8 @@ import {
   type ControlScheme,
 } from '../input/bindings';
 import type { InputManager } from '../input/input';
+import type { ServerStatus } from '../net/serverUrl';
+import { DURATIONS, QUICK_TEAM_SIZES, TEAM_SIZES, type LobbyState, type RoomSettings } from '../../net/protocol';
 import type { QualityPreset, Settings } from '../settings';
 import { h, show } from './dom';
 
@@ -25,7 +27,26 @@ export interface MatchSetup {
   duration: number;
 }
 
+export interface OnlineCallbacks {
+  quick(teamSize: number): void;
+  create(s: RoomSettings): void;
+  join(code: string): void;
+  /** Abort a connection attempt in progress. */
+  cancel(): void;
+  leave(): void;
+  team(t: 0 | 1): void;
+  start(): void;
+  settings(duration: number, difficulty: Difficulty): void;
+  serverUrl(): string;
+  /** '' restores the default address. */
+  setServer(url: string): void;
+  check(): Promise<ServerStatus>;
+  /** Back from the results screen to the room lobby. */
+  toLobby(): void;
+}
+
 export interface MenuCallbacks {
+  online: OnlineCallbacks;
   startMatch(setup: MatchSetup): void;
   startFreeplay(keeper: boolean): void;
   resume(): void;
@@ -35,7 +56,7 @@ export interface MenuCallbacks {
   ui(kind: 'hover' | 'click' | 'back'): void;
 }
 
-type Screen = 'main' | 'bot' | 'freeplay' | 'controls' | 'settings' | 'pause' | 'results' | 'none';
+type Screen = 'main' | 'bot' | 'freeplay' | 'controls' | 'settings' | 'pause' | 'results' | 'online' | 'connecting' | 'lobby' | 'none';
 
 const DIFF_LABEL: Record<Difficulty, string> = { rookie: 'Rookie', pro: 'Pro', elite: 'Elite' };
 
@@ -47,6 +68,16 @@ export class Menu {
   private keeper = true;
   private settingsTab: 'gameplay' | 'graphics' | 'audio' | 'controls' = 'gameplay';
   private lastResults: { world: World; humanId: number } | null = null;
+  /** In an online room: pause / results offer leave-room actions instead of restart. */
+  private onlineMode = false;
+  private onlineError = '';
+  private connectingText = '';
+  private lobby: LobbyState | null = null;
+  private mySession = '';
+  private joinCode = '';
+  private quickSize = 3;
+  private roomSetup: RoomSettings = { teamSize: 2, duration: 180, difficulty: 'pro', private: true };
+  private showServer = false;
 
   constructor(
     parent: HTMLElement,
@@ -137,6 +168,12 @@ export class Menu {
         return this.pauseScreen();
       case 'results':
         return this.resultsScreen();
+      case 'online':
+        return this.onlineScreen();
+      case 'connecting':
+        return this.connectingScreen();
+      case 'lobby':
+        return this.lobbyScreen();
       default:
         return h('div');
     }
@@ -151,6 +188,7 @@ export class Menu {
         'div',
         { class: 'stack' },
         this.btn('Quick Match', () => this.cb.startMatch({ teamSize: 3, difficulty: 'pro', duration: 300 }), 'primary', '3v3 vs bots · 5 min'),
+        this.btn('Play Online', () => this.show('online'), '', 'Quick match or a private room with friends'),
         this.btn('Bot Match', () => this.show('bot'), '', '1v1 to 5v5 · pick difficulty'),
         this.btn('Free Play', () => this.show('freeplay'), '', 'Practice shooting, volleys and keeping'),
         this.btn('Controls', () => {
@@ -162,7 +200,7 @@ export class Menu {
           this.show('settings');
         }),
       ),
-      h('div', { class: 'foot' }, 'Original game · procedural art & audio · offline vs AI (online play is in development)'),
+      h('div', { class: 'foot' }, 'Original game · procedural art & audio · play offline vs AI or online with friends'),
     );
   }
 
@@ -399,8 +437,8 @@ export class Menu {
       h(
         'div',
         { class: 'stack' },
-        this.btn('Resume', () => this.cb.resume(), 'primary'),
-        this.btn('Restart', () => this.cb.restart()),
+        this.btn('Resume', () => this.cb.resume(), 'primary', this.onlineMode ? 'The match keeps running while this menu is open' : undefined),
+        this.onlineMode ? null : this.btn('Restart', () => this.cb.restart()),
         this.btn('Controls', () => {
           this.returnTo = 'pause';
           this.show('controls');
@@ -409,7 +447,216 @@ export class Menu {
           this.returnTo = 'pause';
           this.show('settings');
         }),
-        this.btn('Quit to Menu', () => this.cb.quitToMenu(), 'back'),
+        this.onlineMode ? this.btn('Leave Room', () => this.cb.online.leave(), 'back') : this.btn('Quit to Menu', () => this.cb.quitToMenu(), 'back'),
+      ),
+    );
+  }
+
+  // -------------------------------------------------------------------------------------
+  // Online
+
+  setOnline(on: boolean): void {
+    this.onlineMode = on;
+  }
+
+  /** Show the online screen with an error line (failed join, disconnect...). */
+  showOnlineError(msg: string): void {
+    this.onlineError = msg;
+    this.show('online');
+  }
+
+  showConnecting(text: string): void {
+    this.connectingText = text;
+    this.show('connecting');
+  }
+
+  /** Prefill the join box (invite links: ?room=CODE). */
+  setJoinCode(code: string): void {
+    this.joinCode = code;
+  }
+
+  showLobby(state: LobbyState, mySession: string, force = false): void {
+    this.lobby = state;
+    this.mySession = mySession;
+    if (force || this.screen === 'lobby') this.show('lobby');
+  }
+
+  private onlineScreen(): HTMLElement {
+    const o = this.cb.online;
+    const err = this.onlineError;
+    this.onlineError = '';
+    const status = h('span', { class: 'srv-status' }, 'checking…');
+    const url = o.serverUrl();
+    void o.check().then((r) => {
+      status.textContent = r.ok ? `online · ${r.rooms} room${r.rooms === 1 ? '' : 's'} open` : `not reachable (${r.reason})`;
+      status.className = `srv-status ${r.ok ? 'ok' : 'bad'}`;
+    });
+    const name = h('input', { class: 'text', type: 'text', maxlength: 16, value: this.settings.playerName, 'aria-label': 'Your name' });
+    name.addEventListener('change', () => {
+      this.settings.playerName = name.value.trim().slice(0, 16) || 'Player';
+      this.cb.settingsChanged(this.settings);
+    });
+    const code = h('input', { class: 'text code', type: 'text', maxlength: 7, placeholder: 'CODE', value: this.joinCode, 'aria-label': 'Room code', autocomplete: 'off', spellcheck: 'false' });
+    code.addEventListener('input', () => (this.joinCode = code.value));
+    code.addEventListener('keydown', (e) => {
+      if ((e as KeyboardEvent).key === 'Enter') o.join(code.value);
+    });
+    const r = this.roomSetup;
+    const serverBox = h('div', { class: 'server-box' });
+    const renderServer = (): void => {
+      serverBox.replaceChildren();
+      if (!this.showServer) return;
+      const inp = h('input', { class: 'text', type: 'url', value: url, placeholder: 'wss://your-server.example.com', 'aria-label': 'Server address' });
+      serverBox.append(
+        h('p', { class: 'note' }, 'Address of a running Unmatch multiplayer server (see README → Multiplayer). Pages served over https need a wss:// / https:// server.'),
+        inp,
+        h(
+          'div',
+          { class: 'row' },
+          this.btn('Use default', () => {
+            o.setServer('');
+            this.show('online');
+          }, 'back'),
+          this.btn('Save', () => {
+            o.setServer(inp.value.trim());
+            this.show('online');
+          }),
+        ),
+      );
+    };
+    renderServer();
+    return h(
+      'div',
+      { class: 'panel wide online' },
+      h('h2', {}, 'Play Online'),
+      h('p', { class: 'note' }, 'Server ', h('code', {}, url), ' · ', status),
+      err ? h('p', { class: 'error' }, err) : null,
+      h('div', { class: 'set-row' }, h('span', { class: 'set-label' }, 'Your name'), name),
+      h(
+        'div',
+        { class: 'cols online-cols' },
+        h(
+          'div',
+          {},
+          h('h3', {}, 'Quick match'),
+          h('p', { class: 'note' }, 'Join an open room (or open one). Bots fill empty seats and step aside when people join.'),
+          this.segmented<number>(QUICK_TEAM_SIZES.map((n) => [n, `${n}v${n}`] as [number, string]), this.quickSize, (v) => (this.quickSize = v)),
+          h('div', { class: 'row' }, this.btn('Find Match', () => o.quick(this.quickSize), 'primary')),
+        ),
+        h(
+          'div',
+          {},
+          h('h3', {}, 'Private room'),
+          h('p', { class: 'note' }, 'Get a code to share. You start the match when everyone is in.'),
+          this.segmented<number>(TEAM_SIZES.map((n) => [n, `${n}v${n}`] as [number, string]), r.teamSize, (v) => (r.teamSize = v)),
+          h('div', { style: 'height:8px' }),
+          this.segmented<number>(DURATIONS.map((d) => [d, `${d / 60} min`] as [number, string]), r.duration, (v) => (r.duration = v)),
+          h('div', { class: 'row' }, this.btn('Create Room', () => o.create({ ...r, private: true }), 'primary')),
+        ),
+        h(
+          'div',
+          {},
+          h('h3', {}, 'Join with code'),
+          h('p', { class: 'note' }, 'Type the 5-character code a friend shared.'),
+          code,
+          h('div', { class: 'row' }, this.btn('Join', () => o.join(code.value), 'primary')),
+        ),
+      ),
+      serverBox,
+      h(
+        'div',
+        { class: 'row' },
+        this.btn(this.showServer ? 'Hide server' : 'Server…', () => {
+          this.showServer = !this.showServer;
+          this.show('online');
+        }, 'back'),
+        this.btn('Back', () => this.show('main'), 'back'),
+      ),
+    );
+  }
+
+  private connectingScreen(): HTMLElement {
+    return h(
+      'div',
+      { class: 'panel' },
+      h('h2', {}, 'Connecting'),
+      h('p', { class: 'note spinner' }, this.connectingText),
+      h('div', { class: 'row' }, this.btn('Cancel', () => this.cb.online.cancel(), 'back')),
+    );
+  }
+
+  private lobbyScreen(): HTMLElement {
+    const L = this.lobby;
+    const o = this.cb.online;
+    if (!L) return h('div');
+    const me = L.slots.find((sl) => sl.sessionId === this.mySession);
+    const isHost = L.host === this.mySession;
+    const hostName = L.slots.find((sl) => sl.sessionId === L.host)?.name ?? '';
+    const invite = `${location.origin}${location.pathname}?room=${L.code}`;
+    const copy = (text: string, btnLabel: HTMLElement): void => {
+      void navigator.clipboard?.writeText(text).then(
+        () => (btnLabel.textContent = 'Copied!'),
+        () => (btnLabel.textContent = 'Copy failed'),
+      );
+    };
+    const copyCode = this.btn('Copy code', () => copyCode.querySelector('.label') && copy(L.code, copyCode.querySelector('.label')!));
+    const copyLink = this.btn('Copy invite link', () => copyLink.querySelector('.label') && copy(invite, copyLink.querySelector('.label')!));
+    const teamCol = (team: 0 | 1): HTMLElement => {
+      const t = BRAND.teams[team];
+      const slots = L.slots.filter((sl) => sl.team === team);
+      const canSwitch = L.phase === 'lobby' && me && me.team !== team && slots.some((sl) => !sl.human);
+      return h(
+        'div',
+        { class: `lobby-team t${team}`, style: `--tc:${t.ui}` },
+        h('h3', {}, t.name),
+        ...slots.map((sl) =>
+          h(
+            'div',
+            { class: `slot${sl.human ? ' human' : ' bot'}${sl.sessionId === this.mySession ? ' me' : ''}${sl.human && !sl.connected ? ' away' : ''}` },
+            h('span', { class: 'nm' }, sl.name),
+            h('span', { class: 'tag' }, !sl.human ? 'BOT' : sl.sessionId === L.host ? 'HOST' : !sl.connected ? 'RECONNECTING' : sl.sessionId === this.mySession ? 'YOU' : ''),
+          ),
+        ),
+        canSwitch ? h('div', { class: 'row' }, this.btn(`Join ${t.name}`, () => o.team(team))) : null,
+      );
+    };
+    let status = '';
+    if (L.phase === 'match') status = 'Match in progress — you will drop in shortly…';
+    else if (L.phase === 'results') status = `Back to the lobby in ${Math.max(0, L.countdown)}s`;
+    else if (!L.private) status = L.countdown >= 0 ? `Match starts in ${L.countdown}s · bots fill empty seats` : 'Waiting for players…';
+    else status = isHost ? 'You are the host: start when everyone is in. Empty seats get bots.' : `Waiting for ${hostName || 'the host'} to start the match`;
+    const hostControls =
+      isHost && L.phase === 'lobby'
+        ? h(
+            'div',
+            { class: 'host-controls' },
+            h('label', {}, 'Match length'),
+            this.segmented<number>(DURATIONS.map((d) => [d, `${d / 60} min`] as [number, string]), L.duration, (v) => o.settings(v, L.difficulty)),
+            h('label', {}, 'Bot difficulty'),
+            this.segmented<Difficulty>([['rookie', 'Rookie'], ['pro', 'Pro'], ['elite', 'Elite']], L.difficulty, (v) => o.settings(L.duration, v)),
+          )
+        : null;
+    return h(
+      'div',
+      { class: 'panel wide lobby' },
+      h('h2', {}, L.private ? 'Private Room' : 'Quick Match'),
+      h(
+        'div',
+        { class: 'room-code' },
+        h('span', { class: 'lbl' }, 'Room code'),
+        h('span', { class: 'code' }, L.code),
+        copyCode,
+        copyLink,
+      ),
+      h('p', { class: 'note' }, `${L.teamSize}v${L.teamSize} · ${L.duration / 60} min · ${DIFF_LABEL[L.difficulty]} bots`),
+      h('div', { class: 'cols lobby-cols' }, teamCol(0), teamCol(1)),
+      h('p', { class: 'lobby-status' }, status),
+      hostControls,
+      h(
+        'div',
+        { class: 'row' },
+        this.btn('Leave Room', () => o.leave(), 'back'),
+        isHost && L.phase === 'lobby' ? this.btn(L.private ? 'Start Match' : 'Start Now', () => o.start(), 'primary') : null,
       ),
     );
   }
@@ -462,7 +709,9 @@ export class Menu {
       ),
       w.match.overtime ? h('p', { class: 'note' }, 'Decided by golden goal') : null,
       table,
-      h('div', { class: 'row' }, this.btn('Main Menu', () => this.cb.quitToMenu(), 'back'), this.btn('Rematch', () => this.cb.restart(), 'primary')),
+      this.onlineMode
+        ? h('div', { class: 'row' }, this.btn('Leave Room', () => this.cb.online.leave(), 'back'), this.btn('Back to Lobby', () => this.cb.online.toLobby(), 'primary'))
+        : h('div', { class: 'row' }, this.btn('Main Menu', () => this.cb.quitToMenu(), 'back'), this.btn('Rematch', () => this.cb.restart(), 'primary')),
     );
   }
 }

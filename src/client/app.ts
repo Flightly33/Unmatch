@@ -7,7 +7,11 @@ import * as THREE from 'three';
 import { attackSign, DT, type SimEvent, type World } from '../sim';
 import { AudioEngine } from './audio/audio';
 import { BRAND } from './branding';
-import { GameSession, SNAP_STRIDE, type SessionOptions } from './game/session';
+import { GameSession, SNAP_STRIDE, type PlaySession, type SessionOptions } from './game/session';
+import type { NetClient, NetEvents } from './net/netClient';
+import { checkServer, joinErrorText, resolveServerUrl } from './net/serverUrl';
+import { NetSession } from './net/netSession';
+import { normalizeRoomCode, type LobbyState, type MatchStart } from '../net/protocol';
 import { InputManager } from './input/input';
 import { BallView } from './render/ballView';
 import { CameraRig } from './render/cameraRig';
@@ -18,6 +22,7 @@ import { Stadium } from './render/stadium';
 import { saveSettings, type Settings } from './settings';
 import { Hud, type ScreenPoint } from './ui/hud';
 import { Menu, type MatchSetup } from './ui/menu';
+import { Toasts } from './ui/toasts';
 
 type AppState = 'menu' | 'playing' | 'paused' | 'results';
 
@@ -40,7 +45,13 @@ export class App {
   private stadium: Stadium | null = null;
   private stadiumKey = '';
   private views: PlayerView[] = [];
-  session: GameSession | null = null;
+  session: PlaySession | null = null;
+  /** Online room connection (lobby or match), if any. */
+  net: NetClient | null = null;
+  /** Connection attempt in flight (cancellable). */
+  private pendingNet: NetClient | null = null;
+  private connectSeq = 0;
+  readonly toasts: Toasts;
   private lastOpts: SessionOptions | null = null;
   state: AppState = 'menu';
   private readonly events: SimEvent[] = [];
@@ -79,6 +90,27 @@ export class App {
       uiRoot,
       settings,
       {
+        online: {
+          quick: (n) => void this.connectOnline('Finding a match', (c) => c.quickMatch(n)),
+          create: (r) => void this.connectOnline('Creating a room', (c) => c.createRoom(r)),
+          join: (code) => {
+            const c = normalizeRoomCode(code);
+            if (!c) this.menu.showOnlineError('Room codes are 5 letters/numbers, e.g. K7QXM.');
+            else void this.connectOnline(`Joining room ${c}`, (cl) => cl.joinByCode(c));
+          },
+          cancel: () => void this.leaveOnline('online'),
+          leave: () => void this.leaveOnline('online'),
+          team: (t) => this.net?.send('team', { team: t }),
+          start: () => this.net?.send('start'),
+          settings: (duration, difficulty) => this.net?.send('settings', { duration, difficulty }),
+          serverUrl: () => resolveServerUrl(this.settings.serverUrl),
+          setServer: (url) => {
+            this.settings.serverUrl = url;
+            saveSettings(this.settings);
+          },
+          check: () => checkServer(resolveServerUrl(this.settings.serverUrl)),
+          toLobby: () => this.showRoomLobby(),
+        },
         startMatch: (s) => this.startMatch(s),
         startFreeplay: (k) => this.startFreeplay(k),
         resume: () => this.resume(),
@@ -101,6 +133,7 @@ export class App {
     });
     uiRoot.append(this.clickToPlay);
     this.clickToPlay.style.display = 'none';
+    this.toasts = new Toasts(uiRoot);
 
     this.renderer.scene.add(this.ballView.group, this.effects.points);
     this.applySettings(settings, false);
@@ -135,11 +168,27 @@ export class App {
     this.state = 'menu';
     this.hud.setVisible(false);
     this.input.enabled = false;
-    this.menu.show('main');
+    // Invite links (?room=CODE) open the online screen with the code filled in.
+    const params = new URLSearchParams(location.search);
+    const invite = normalizeRoomCode(params.get('room') ?? '');
+    if (params.has('room')) {
+      // Use the invite once; leaving the room later should not reopen it.
+      params.delete('room');
+      const q = params.toString();
+      history.replaceState(null, '', `${location.pathname}${q ? `?${q}` : ''}${location.hash}`);
+    }
+    if (invite && !this.net) {
+      this.menu.setJoinCode(invite);
+      this.menu.show('online');
+    } else this.menu.show(this.net?.lobby ? 'lobby' : 'main');
   }
 
   private loadSession(opts: SessionOptions): void {
-    this.session = new GameSession(opts);
+    this.installSession(new GameSession(opts));
+  }
+
+  private installSession(session: PlaySession): void {
+    this.session = session;
     const w = this.session.world;
     const key = `${w.config.teamSize}|${this.settings.quality}`;
     if (key !== this.stadiumKey) {
@@ -194,7 +243,156 @@ export class App {
   }
 
   restart(): void {
-    if (this.lastOpts) this.beginPlay({ ...this.lastOpts, seed: undefined, playerName: this.settings.playerName });
+    if (this.lastOpts && !this.session?.online) this.beginPlay({ ...this.lastOpts, seed: undefined, playerName: this.settings.playerName });
+  }
+
+  // ---------------------------------------------------------------------------------------
+  // Online
+
+  /** Name shown to other players ("You" is the offline default and means nothing online). */
+  private onlineName(): string {
+    const n = this.settings.playerName.trim();
+    if (n && n !== 'You') return n;
+    const saved = sessionStorage.getItem('unmatch.guestName');
+    if (saved) return saved;
+    const g = `Player ${100 + Math.floor(Math.random() * 900)}`;
+    sessionStorage.setItem('unmatch.guestName', g);
+    return g;
+  }
+
+  private async connectOnline(label: string, join: (c: NetClient) => Promise<void>): Promise<void> {
+    await this.leaveOnline(null);
+    const id = ++this.connectSeq;
+    const url = resolveServerUrl(this.settings.serverUrl);
+    this.audio.unlock();
+    this.menu.showConnecting(`${label}…`);
+    let client: NetClient | null = null;
+    try {
+      const { NetClient } = await import('./net/netClient');
+      if (id !== this.connectSeq) return;
+      const c = new NetClient(url, this.netEvents(() => c), this.onlineName());
+      client = c;
+      this.pendingNet = c;
+      await join(c);
+    } catch (e) {
+      if (id !== this.connectSeq) return;
+      this.pendingNet = null;
+      this.menu.showOnlineError(joinErrorText(e));
+      return;
+    }
+    if (!client) return;
+    if (id !== this.connectSeq) {
+      // Cancelled while connecting.
+      await client.leave();
+      return;
+    }
+    this.pendingNet = null;
+    this.net = client;
+    this.menu.setOnline(true);
+    if (client.lobby && this.state === 'menu') this.menu.showLobby(client.lobby, client.sessionId, true);
+    else if (this.state === 'menu') this.menu.showConnecting('Joining the room…');
+  }
+
+  /** Leave the room (if any). `then`: screen to show afterwards (null = leave it to the caller). */
+  private async leaveOnline(then: 'online' | 'main' | null): Promise<void> {
+    this.connectSeq++;
+    const n = this.net ?? this.pendingNet;
+    this.net = null;
+    this.pendingNet = null;
+    this.menu.setOnline(false);
+    if (this.session?.online) this.startAttract();
+    if (then) this.menu.show(then);
+    if (n) await n.leave();
+  }
+
+  private isCurrent(c: NetClient): boolean {
+    return c === this.net || c === this.pendingNet;
+  }
+
+  private netEvents(get: () => NetClient): NetEvents {
+    return {
+      lobby: (st: LobbyState) => {
+        const c = get();
+        if (!this.isCurrent(c)) return;
+        const inOnlineMatch = !!this.session?.online && this.state !== 'menu';
+        if (st.phase === 'lobby' && inOnlineMatch) {
+          // Results are over: everyone is back in the room lobby.
+          this.showRoomLobby();
+          return;
+        }
+        if (this.state === 'menu') {
+          const cur = this.menu.current;
+          this.menu.showLobby(st, c.sessionId, cur === 'connecting' || cur === 'lobby');
+        }
+      },
+      match: (m: MatchStart) => {
+        const c = get();
+        if (!this.isCurrent(c)) return;
+        this.beginOnline(m, c);
+      },
+      snapshot: (b: Uint8Array) => {
+        const sess = this.session;
+        if (sess instanceof NetSession && this.isCurrent(get())) sess.pushSnapshot(b);
+      },
+      notice: (text: string) => {
+        if (this.isCurrent(get())) this.toasts.show(text);
+      },
+      dropped: () => {
+        if (!this.isCurrent(get())) return;
+        if (this.session instanceof NetSession) this.session.connected = false;
+        this.toasts.show('Connection lost · reconnecting…');
+      },
+      reconnected: () => {
+        if (!this.isCurrent(get())) return;
+        // The server re-sends the match state; prediction resumes when it arrives.
+        this.toasts.show('Reconnected');
+      },
+      closed: (reason: string, consented: boolean) => {
+        const c = get();
+        if (!this.isCurrent(c)) return;
+        this.net = null;
+        this.pendingNet = null;
+        this.menu.setOnline(false);
+        if (this.session?.online) this.startAttract();
+        if (!consented) this.menu.showOnlineError(reason);
+      },
+    };
+  }
+
+  private beginOnline(m: MatchStart, net: NetClient): void {
+    const old = this.session;
+    if (old instanceof NetSession) net.lastSeq = Math.max(net.lastSeq, old.lastSeq);
+    const sess = new NetSession(m, this.onlineName(), (b) => net.sendInput(b), net.lastSeq);
+    const resuming = old instanceof NetSession && old.matchId === m.matchId && this.state !== 'menu';
+    this.audio.unlock();
+    this.audio.startCrowd();
+    this.lastOpts = null;
+    this.installSession(sess);
+    if (resuming) return; // reconnected mid-match: keep camera, menus and state as they are
+    const me = sess.world.players[sess.humanId];
+    this.camRig.setMode('follow');
+    this.camRig.ballCam = this.settings.ballCamDefault;
+    this.camRig.faceYaw(me && attackSign(me.team) < 0 ? Math.PI : 0);
+    this.state = 'playing';
+    this.menu.show('none');
+    this.hud.setVisible(true);
+    this.input.enabled = true;
+    this.input.requestPointerLock();
+    this.kickoffNote = `${BRAND.teams[0].name} vs ${BRAND.teams[1].name}`;
+  }
+
+  /** From an online match / results back to the room lobby (attract match behind it). */
+  private showRoomLobby(): void {
+    const net = this.net;
+    if (!net) {
+      this.toMenu();
+      return;
+    }
+    this.input.exitPointerLock();
+    if (this.session?.online) this.startAttract();
+    this.state = 'menu';
+    if (net.lobby) this.menu.showLobby(net.lobby, net.sessionId, true);
+    else this.menu.showConnecting('Returning to the lobby…');
   }
 
   pause(): void {
@@ -215,6 +413,10 @@ export class App {
 
   toMenu(): void {
     this.input.exitPointerLock();
+    if (this.net || this.pendingNet) {
+      void this.leaveOnline('main');
+      return;
+    }
     this.startAttract();
   }
 
@@ -296,7 +498,7 @@ export class App {
     }
     if (this.input.consume('ballCam')) this.camRig.ballCam = !this.camRig.ballCam;
     if (this.input.consume('toggleHelp')) this.hud.helpVisible = !this.hud.helpVisible;
-    if (s.opts.mode === 'freeplay' && playing) {
+    if (s instanceof GameSession && s.opts.mode === 'freeplay' && playing) {
       if (this.input.consume('practiceBall')) s.practiceBall();
       if (this.input.consume('practiceCross')) s.practiceCross();
     } else {
@@ -307,7 +509,8 @@ export class App {
     const look = this.input.poll(dtReal);
     if (playing && this.camRig.mode === 'follow') this.camRig.look(look.yaw, look.pitch);
 
-    // Slow motion right after a goal.
+    // Slow motion right after a goal (offline only: an online prediction must keep pace).
+    if (s.online) this.slowMoT = 0;
     if (this.slowMoT > 0) {
       this.slowMoT -= dtReal;
       s.timeScale = this.slowMoT > 0 ? 0.35 : 1;
@@ -315,10 +518,20 @@ export class App {
 
     // Simulate.
     let alpha = 1;
-    const simulate = this.state === 'playing' || this.state === 'menu';
+    // An online match never pauses: with the menu open the player just stands still.
+    const simulate = this.state === 'playing' || this.state === 'menu' || s.online;
     if (simulate && !this.debugFreeze) {
       alpha = s.update(dtReal, (inp) => {
         this.camRig.aimRay(this.aimO, this.aimD);
+        if (this.state !== 'playing') {
+          inp.aimOX = this.aimO.x;
+          inp.aimOY = this.aimO.y;
+          inp.aimOZ = this.aimO.z;
+          inp.aimDX = this.aimD.x;
+          inp.aimDY = this.aimD.y;
+          inp.aimDZ = this.aimD.z;
+          return;
+        }
         const meNow = s.humanId >= 0 ? w.players[s.humanId] : undefined;
         const own = !!meNow && w.ball.owner === meNow.id;
         this.input.fill(inp, this.camRig.forwardYaw, this.aimO, this.aimD, meNow ? { hasBall: own, holding: own && w.ball.held, isGK: meNow.isGK } : undefined);
@@ -399,6 +612,7 @@ export class App {
           freeplay: s.opts.mode === 'freeplay',
           ballCam: this.camRig.ballCam,
           gamepad: this.input.gamepadConnected,
+          net: s.online ? { ping: this.net?.ping ?? 0, reconnecting: !this.net || this.net.dropped } : null,
         },
         now,
       );
@@ -548,7 +762,7 @@ export class App {
             const me = s.humanId >= 0 ? w.players[s.humanId] : undefined;
             if (me && g.team !== me.team && s.opts.mode === 'match') this.audio.groan();
             this.audio.roar(1);
-            if (s.opts.mode === 'match') this.slowMoT = 0.9;
+            if (s.opts.mode === 'match' && !s.online) this.slowMoT = 0.9;
           }
           break;
         }

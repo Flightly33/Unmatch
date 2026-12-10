@@ -18,7 +18,7 @@ original branding, characters, stadium, UI, animation and audio.
 | Bots | Bots emit the same `PlayerInput` as humans | Identical physics/fairness; server can run bots; bots fill empty slots online. |
 | Characters | Procedural articulated humanoids + procedural animation (pose keyframes, gait synced to ground speed, layered blending) | Fully original and license-clean; every soccer-specific move (bicycle kick, GK dive, slide) can be authored. Rig uses a standard humanoid joint set so skinned GLTF + mocap can replace it later. |
 | Audio | Procedural Web Audio | No licensing questions; reacts to gameplay intensity. |
-| Multiplayer (Stage 4) | Node + Colyseus (or equivalent) authoritative server running `src/sim`; client prediction + interpolation | As requested. |
+| Multiplayer | Colyseus 0.18 rooms (matchmaking, private codes, reconnection, transport) with custom binary messages in `src/net`; the server runs `src/sim` + bots at 60 Hz; clients predict the whole world and reconcile on 30 Hz snapshots | Colyseus as requested. Colyseus Schema and its built-in input/prediction API are not used: the sim state is plain data, and a layout derived from it replicates new fields automatically. Whole-world prediction makes the ball react to your own touch instantly; the cost is visible corrections when a remote player does something unexpected. |
 
 ## Stages & checklist
 
@@ -53,8 +53,16 @@ Legend: [x] done & tested · [~] partial · [ ] not started
       done; customization not started
 
 ### Stage 4: Online multiplayer
-- [ ] Authoritative Node server running `src/sim`, rooms, join codes/links, reconnection, bots fill slots
-- [ ] Client prediction, reconciliation, interpolation
+- [x] Authoritative Node server running `src/sim` (Colyseus 0.18): quick match by team size, private
+      rooms with 5-character codes and invite links, host start, team switching, bots in every
+      empty seat (cover dropped players, replace leavers), 30 s reconnection, results → lobby loop
+- [x] Client prediction (whole world), reconciliation with input replay, correction blending,
+      clock sync by tick-rate nudging, server-only match events, deduplicated cosmetic events
+- [x] Input validation, origin allowlist, room cap, version/layout check on join
+- [x] Tests: codec + prediction units, real server with SDK clients, two-browser e2e (dev and
+      production builds)
+- [ ] Not done: per-IP rate limiting, horizontal scaling (single process, in-memory rooms),
+      spectators, voice/text chat
 
 ### Stage 5: Polish
 - [~] Goal sequence (banner, slow motion, orbit camera, confetti, net bulge), particles, procedural
@@ -62,12 +70,18 @@ Legend: [x] done & tested · [~] partial · [ ] not started
       replays not started
 
 ### Stage 6: Deployment
-- [~] Static build works from any path (`base: './'`), deploy notes in README; no provider configs yet
-      (hosting not chosen) and no backend to deploy
+- [x] Static build works from any path (`base: './'`); Netlify config (`netlify.toml`, `_headers`)
+- [x] Multiplayer server: Dockerfile (game + server in one container), `npm start`, env vars in
+      `.env.example`; production install + bundle checked by running the online e2e against it
+- [ ] Not deployed anywhere yet (host not chosen); Docker image build itself not run here (no daemon)
 
 ## Verification log
 
-- `npm test`: 34 sim tests (physics, mechanics, match flow, determinism, full bot matches).
+- `npm test`: 52 tests: 34 sim (physics, mechanics, match flow, determinism, full bot matches),
+  8 Simple-controls, 7 network codec/prediction, 3 real-server integration.
+- `npm run test:e2e:online`: two browser profiles play an online match through the real server
+  (private room, invite link, team switch, host start, replicated movement, pause, leave → bot).
+  Also run against the production build (minified client + bundled server + `npm ci --omit=dev`).
 - `npm run test:e2e`: headless Chromium plays through the real UI (menus, Free Play goal, pause,
   1v1 match to results, rematch, quality switch, key rebinding), failing on any page error.
 - Manual browser checks by screenshot: menu over the attract match, kickoff, goal sequence,
@@ -85,8 +99,9 @@ Legend: [x] done & tested · [~] partial · [ ] not started
 - **No touch controls**; phones/tablets are not supported yet.
 - **Characters are segmented low-poly figures** (no skinning) and the crowd is voxel-style. Art
   direction is an open question; the rig's joint set allows swapping in skinned glTF later.
-- **Bundle** is one ~735 KB chunk (~199 KB gzip). Splitting three.js into its own chunk would help
-  caching.
+- **Bundle**: main chunk ~767 KB (~209 KB gzip); the Colyseus SDK (~55 KB gzip) loads only when
+  a player opens online play. Splitting three.js into its own chunk would help caching.
 - **Branding**: "UNMATCH" is close to Rematch and to the Unmatched board game; see README.
-- **Multiplayer design** (Stage 4) still needs: Colyseus version check, input/snapshot protocol,
-  how much client prediction to do for the ball, and hosting.
+- **Online play has only been tested on localhost** (and with simulated latency in unit tests).
+  Real-internet latency, jitter and packet loss over TCP, and how corrections feel at 100 ms+,
+  still need a human playtest on a deployed server.

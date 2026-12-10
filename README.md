@@ -6,10 +6,12 @@ and play in goal when you're the last one back.
 Everything is original: the branding, stadium, characters, animation and audio are
 generated in code. There are no third-party game assets.
 
-> **Status:** single-player against AI is playable and tested (Quick Match, Bot Match 1v1–5v5,
-> Free Play). Online multiplayer, special abilities, Goalkeeper Training, customization and
-> replays are **not built yet**. The menus only offer what works. See
-> [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) for the stage-by-stage checklist.
+> **Status:** playable and tested against AI (Quick Match, Bot Match 1v1–5v5, Free Play) and
+> **online** (quick match or private rooms with a code, 1v1–5v5, bots fill empty seats). Online
+> play needs the included Node server running somewhere (see [Multiplayer](#multiplayer)).
+> Special abilities, Goalkeeper Training, customization and replays are **not built yet**. The
+> menus only offer what works. See [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) for the
+> stage-by-stage checklist.
 
 ## Quick start
 
@@ -26,20 +28,47 @@ npm run dev
 Open http://localhost:5173 and click **Quick Match**. Click the game to capture the mouse,
 and press **Esc** to pause.
 
+To try online play locally, start the multiplayer server in a second terminal, then open the
+game in two browser windows and use **Play Online**:
+
+```bash
+npm run server
+```
+
 | Command | What it does |
 |---|---|
 | `npm run dev` | Dev server with hot reload |
+| `npm run server` | Multiplayer server on http://localhost:2567 (the dev client finds it automatically) |
 | `npm run build` | Type-check everything, then build a static site into `dist/` |
+| `npm run build:server` / `npm start` | Bundle the multiplayer server, then run it (it also serves `dist/` if present) |
 | `npm run preview` | Serve the production build on http://localhost:4173 |
 | `npm test` | Simulation unit tests (Vitest): physics, mechanics, match flow, full AI matches |
 | `npm run typecheck` | Strict TypeScript for the client, the engine-agnostic sim and the Node scripts |
 | `npm run test:e2e` | Headless-browser smoke test of the real game (needs Playwright, see below) |
+| `npm run test:e2e:online` | Two browsers play an online match through the real server |
 | `npm run sim:match` | Plays a full bot match in the terminal and prints the result and stats |
 
 ## Controls
 
-All keyboard and mouse controls can be rebound in **Settings → Controls**. Press **H** in game
-for an overlay.
+There are two control styles, switchable in **Settings → Controls**. Every key can be rebound
+there, and **H** in game shows the current keys.
+
+**Simple (default)** uses seven buttons. The game picks the right action for the situation:
+
+| Action | Keyboard / mouse | Gamepad |
+|---|---|---|
+| Move (camera-relative) | W A S D / arrows | Left stick |
+| Camera / aim | Mouse | Right stick |
+| Shoot (hold to charge) · without the ball: tackle | Left mouse | RT |
+| Pass (tap) · hold with the ball: lob | Right mouse | RB |
+| Sprint | Left Shift | LT |
+| Jump · with the ball: flick it up | Space | A / Cross |
+| Slide tackle · as keeper: dive | C | B / Circle |
+| Burst: push the ball ahead, or dash without it | E | X / Square |
+| Ball camera | V | R3 |
+| Pause | Esc | Start |
+
+**Advanced** gives every move its own button:
 
 | Action | Keyboard / mouse | Gamepad |
 |---|---|---|
@@ -127,14 +156,40 @@ simulation instead, for these reasons:
 **The trade-off:** if the game later needs ragdolls or complex shapes, Rapier is the right
 tool, and the sim boundary makes it possible to swap in.
 
+### Online play (netcode)
+
+- **Authoritative server.** `server/` is a [Colyseus](https://colyseus.io) 0.18 room that runs
+  the same `src/sim` at 60 Hz with the same AI for bots. Colyseus provides matchmaking,
+  private rooms, reconnection and the WebSocket transport. Game state goes over custom binary
+  messages (`src/net`), not Colyseus Schema.
+- **Snapshots.** 30 per second, about 1.5 KB each for 3v3. The field layout is derived from the
+  sim's own state, so new sim fields replicate automatically. A layout hash stops a stale
+  cached client from joining a newer server.
+- **Whole-world prediction.** The browser simulates everything ahead of the server, using its
+  own inputs and the others' last known inputs. The ball reacts to your touch at once, with no
+  round-trip delay. Each snapshot resets to the server's state and replays your inputs the
+  server hasn't applied yet. Corrections blend out over about 0.1 s.
+- **Clock sync.** The client nudges its tick rate ±5% to keep about two of its inputs waiting
+  on the server. That absorbs jitter without adding lasting lag.
+- **Events.** Goals, saves, whistles and the countdown come only from the server, so a
+  mispredicted goal never shows a banner. Kicks, bounces and slides come from prediction and
+  are de-duplicated across replays.
+- **Seats.** Bots hold every seat no person has. A bot covers for a dropped player during the
+  30 s reconnect window and takes the seat for good if they leave.
+
 ## Testing
 
-- `npm test` runs 34 simulation tests. They cover ball physics (bounce decay, rolling
+- `npm test` runs 52 tests. 34 are simulation tests covering ball physics (bounce decay, rolling
   distance, walls, posts, crossbar, curve, a fuzz test that the ball never leaves the arena),
   locomotion and stamina, possession, shots, passes, curve, push ball, tackles, slides,
   volleys, keeper catches and role changes, match flow and golden goal, determinism, and
   complete bot-vs-bot matches (1v1, 2v2, 5v5, and 3v3 at all three difficulties)
-  checked for stuck balls, escapes, NaNs and bots that never shoot or pass.
+  checked for stuck balls, escapes, NaNs and bots that never shoot or pass. The rest cover:
+  - the Simple control mapping;
+  - the network codec (exact round trips, hostile input repair);
+  - prediction (within 1 cm of the server when other inputs are known);
+  - a real server with SDK clients (quick match, private codes, outdated clients refused,
+    inputs moving a player, a leaver replaced by a bot, drop and reconnect).
 - `npm run test:e2e` boots the game in headless Chromium and plays through it:
   1. Main menu with the live attract match, and the controls guide.
   2. A Free Play goal scored through the normal input path.
@@ -144,7 +199,14 @@ tool, and the sim boundary makes it possible to swap in.
   6. Rebinding a key, and resetting the bindings.
 
   The test fails on any uncaught page error. It starts its own Vite server, or set `E2E_URL`
-  to test a running build. Playwright isn't a dependency; install it with
+  to test a running build.
+- `npm run test:e2e:online` starts the multiplayer server and two separate browser profiles:
+  1. The host creates a private room.
+  2. A friend joins from the invite link and switches team.
+  3. The host starts the match.
+  4. Movement made in one browser shows up in the other.
+  5. Pausing doesn't stop an online match.
+  6. When the friend leaves, a bot takes the seat. Playwright isn't a dependency; install it with
   `npm i -D playwright && npx playwright install chromium`.
 
 ## Play it or publish it
@@ -197,9 +259,74 @@ npm run build && npx netlify-cli deploy --prod --dir=dist
 Any other static host works too: Vercel, Cloudflare Pages, GitHub Pages or S3. Build
 paths are relative, so the game also runs from a sub-folder.
 
-There is **no multiplayer backend yet**. Deploying the frontend gives you the offline game
-against AI. When the multiplayer server is built (Stage 4), it will be a separate Node
-service with its own hosting, configured through environment variables.
+**Netlify only hosts static files.** A Netlify deploy gives you the full offline game. Online
+play also needs the multiplayer server running somewhere Netlify can't host it; see below.
+
+## Multiplayer
+
+The server is a small Node process (`server/`). Browsers find it at a public address: no
+accounts, keys or secrets are involved, and none are in the frontend.
+
+### Option 1: one container for everything (simplest)
+
+The included `Dockerfile` builds the game and runs the server, which also serves the game.
+Then one URL does everything: open it, click **Play Online**, done.
+
+```bash
+docker build -t unmatch .
+```
+```bash
+docker run --rm -p 2567:2567 unmatch
+```
+
+Any container host works: Render, Fly.io, Railway, or a VPS. They put it behind HTTPS for
+you. Without Docker the steps are the same:
+
+```bash
+npm ci && npm run build && npm run build:server && npm start
+```
+
+### Option 2: game on Netlify, server elsewhere
+
+Host the server as in Option 1, then point the Netlify game at it in one of three ways:
+
+- **At build time:** set `VITE_MULTIPLAYER_URL=wss://your-server.example.com` in Netlify's
+  environment variables, or in a local `.env` before `npm run build` (see `.env.example`).
+- **Per player:** **Play Online → Server…** saves an address in that browser.
+- **Per link:** `https://your-site.netlify.app/?server=wss://your-server.example.com`.
+
+The drag-and-drop zip has no server address baked in. Use the second or third way, or rebuild
+with the variable set.
+
+### Server settings and safety
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PORT` / `HOST` | `2567` / `0.0.0.0` | Where to listen |
+| `STATIC_DIR` | `dist` | Built client to serve (`off` to disable) |
+| `ALLOWED_ORIGINS` | any | Comma-separated sites allowed to use the server, e.g. `https://your-site.netlify.app`. Other sites' pages get CORS refusals and their sockets get HTTP 403 |
+| `MAX_ROOMS` | `50` | Cap on simultaneous rooms (each match costs a little CPU) |
+
+The server never trusts the client:
+
+- Inputs are size-checked and range-checked.
+- Names are sanitized and limited to 16 characters.
+- Room settings are validated.
+- Only the host can start a match or change its settings.
+- Floods are dropped.
+- An error in one match ends that match, not the process.
+
+**Known limits:**
+
+- It is a single process, and rooms live in memory. A restart ends running matches, and
+  clients reconnect to an empty server.
+- There is no per-IP rate limit on joining, and room codes (5 characters, about 33 million
+  combinations) are the only protection for private rooms. That's fine for casual play, not
+  for anything competitive.
+- Over plain WebSockets a lost packet stalls the stream briefly (TCP), which can show as a
+  small hitch on bad Wi-Fi.
+- `npm audit` reports advisories in `@colyseus/auth`'s dependencies. Colyseus installs that
+  package as an optional peer, but this server never loads it.
 
 ## Branding risk: read before publishing
 

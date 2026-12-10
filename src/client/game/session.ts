@@ -35,7 +35,24 @@ export interface SessionOptions {
 
 const SNAP = 4; // x, y, z, yaw per player
 
-export class GameSession {
+/** What the App needs from a session: offline (GameSession) or online (NetSession). */
+export interface PlaySession {
+  readonly world: World;
+  readonly humanId: number;
+  readonly opts: SessionOptions;
+  readonly online: boolean;
+  readonly prev: Float32Array;
+  readonly cur: Float32Array;
+  readonly prevBall: Float32Array;
+  readonly curBall: Float32Array;
+  timeScale: number;
+  readonly ballTeleported: boolean;
+  update(frameDt: number, fillHuman: ((inp: PlayerInput) => void) | null): number;
+  drainEvents(out: SimEvent[]): void;
+}
+
+export class GameSession implements PlaySession {
+  readonly online = false;
   readonly world: World;
   readonly ai: AIController;
   readonly humanId: number;

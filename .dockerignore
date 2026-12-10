@@ -1,0 +1,9 @@
+node_modules
+dist
+dist-server
+.git
+tests/e2e/screenshots
+*.log
+.env
+.env.*
+!.env.example

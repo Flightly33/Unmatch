@@ -31,6 +31,8 @@ export interface Settings {
   bindings: Bindings;
   // Profile
   playerName: string;
+  /** Multiplayer server address chosen in Play Online → Server ('' = automatic). */
+  serverUrl: string;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -53,6 +55,7 @@ export const DEFAULT_SETTINGS: Settings = {
   controlScheme: 'simple',
   bindings: structuredClone(DEFAULT_BINDINGS),
   playerName: 'You',
+  serverUrl: '',
 };
 
 const KEY = `${STORAGE_PREFIX}.settings.v1`;
@@ -95,6 +98,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     controlScheme: r.controlScheme === 'advanced' ? 'advanced' : 'simple',
     bindings,
     playerName: name || d.playerName,
+    serverUrl: typeof r.serverUrl === 'string' && /^(https?|wss?):\/\/[^\s]{1,200}$/i.test(r.serverUrl.trim()) ? r.serverUrl.trim() : '',
   };
 }
 
