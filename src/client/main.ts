@@ -80,6 +80,7 @@ async function boot(): Promise<void> {
         ball: { x: w.ball.pos.x, y: w.ball.pos.y, z: w.ball.pos.z, owner: w.ball.owner },
         humanId: s.humanId,
         roster: w.players.map((p) => ({ name: p.name, team: p.team, isBot: p.isBot, x: p.pos.x, z: p.pos.z })),
+        sounds: app.audio.loadedSamples(),
         online: app.net
           ? { code: app.net.code, phase: app.net.lobby?.phase ?? null, sessionId: app.net.sessionId, dropped: app.net.dropped, ping: app.net.ping, inMatch: s.online }
           : null,

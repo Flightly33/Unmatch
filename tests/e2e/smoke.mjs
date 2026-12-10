@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // End-to-end smoke test: boots the real game in headless Chromium and drives it through
-// the UI the way a player would (menus, free play goal, full match to the results
-// screen, rematch, pause, settings, key rebinding). Fails on any uncaught page error.
+// the UI the way a player would (menus, recorded sounds loading, free play goal, full match
+// to the results screen, rematch, pause, settings, key rebinding). Fails on any uncaught
+// page error.
 //
 //   npm run test:e2e                         starts its own Vite dev server on a free port
 //   E2E_URL=http://localhost:4173 npm run test:e2e   tests a running server (e.g. vite preview)
@@ -101,6 +102,23 @@ async function main() {
       await waitFor(page, (s) => s.menu === 'main', 'back to main');
     });
 
+    await step('recorded sounds load and decode after the first click', async () => {
+      // The Controls click above unlocked audio, which starts loading public/sfx/.
+      const s = await waitFor(page, (st) => (st.sounds?.length ?? 0) === 5, 'all five sample groups', 15000);
+      assert(['kick', 'touch', 'bounce', 'wall', 'crowd'].every((k) => s.sounds.includes(k)), `loaded: ${s.sounds}`);
+      // Record which samples actually play from here on.
+      await page.evaluate(() => {
+        const audio = window.__unmatch.app.audio;
+        const orig = audio.sample.bind(audio);
+        window.__played = [];
+        audio.sample = (name, ...rest) => {
+          const ok = orig(name, ...rest);
+          if (ok) window.__played.push(name);
+          return ok;
+        };
+      });
+    });
+
     await step('free play: ball at feet, charged shot scores in the empty net', async () => {
       await menuButton(page, 'Free Play').click();
       await menuButton(page, 'Empty net').click();
@@ -152,6 +170,8 @@ async function main() {
       // The goal banner cuts in front of anything else (e.g. the FREE PLAY intro).
       await page.waitForFunction(() => /GOAL/.test(document.querySelector('.banner.show .big')?.textContent ?? ''), null, { timeout: 3000 })
         .catch(() => { throw new Error('no GOAL banner within 3 s of scoring'); });
+      const played = await page.evaluate(() => window.__played);
+      assert(played.includes('kick'), `the shot did not play a recorded kick (played: ${played.join(', ') || 'nothing'})`);
     });
 
     await step('pause menu via Esc, then quit to main menu', async () => {

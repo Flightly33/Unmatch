@@ -1,7 +1,10 @@
-// Procedural Web Audio: every sound is synthesized (no sample files to license).
-// Kicks, bounces, post pings, net swishes, whistles, countdown beeps, a looping crowd bed
-// whose intensity follows the action, goal roars and UI clicks. Simple stereo panning and
-// distance attenuation relative to the camera.
+// Web Audio engine. Kicks, touches, ground and wall bounces and the crowd bed use recorded
+// CC0 samples (found through Openverse, see public/sfx/CREDITS.md) once they have loaded;
+// everything else (post pings, net swishes, whistles, countdown beeps, goal roars, UI clicks)
+// is synthesized, and so is every sampled sound until its file arrives or if it fails to.
+// Simple stereo panning and distance attenuation relative to the camera.
+
+import { loadSampleBank, type SampleBank, type SampleName } from './samples';
 
 export interface Listener {
   x: number;
@@ -21,6 +24,15 @@ export class AudioEngine {
   private listener: Listener = { x: 0, z: 0, yaw: 0 };
   private volumes = { master: 0.8, sfx: 0.9, crowd: 0.6 };
   private crowdRunning = false;
+  private bank: SampleBank = {};
+  private bankRequested = false;
+  private lastVariant: Partial<Record<SampleName, number>> = {};
+  private crowdBedGain!: GainNode;
+  private crowdBed: AudioBufferSourceNode | null = null;
+  /** Extra crowd-bed level after a goal; decays back to zero. */
+  private swell = 0;
+  /** Base URL of the sample files (Vite's base, so it works from any folder). */
+  sampleBase = `${import.meta.env.BASE_URL}sfx/`;
 
   /** Must be called from a user gesture (browsers block autoplay). */
   unlock(): void {
@@ -41,10 +53,49 @@ export class AudioEngine {
       this.crowdFilter.Q.value = 0.5;
       this.crowdFilter.connect(this.crowdGain);
       this.crowdGain.connect(this.master);
+      this.crowdBedGain = ctx.createGain();
+      this.crowdBedGain.gain.value = 0;
+      this.crowdBedGain.connect(this.master);
       this.noise = this.makeNoise(2.5);
       this.applyVolumes();
+      this.loadSamples();
     }
     if (this.ctx.state === 'suspended') void this.ctx.resume();
+  }
+
+  /** Which sample groups have loaded (for the debug hook and tests). */
+  loadedSamples(): SampleName[] {
+    return (Object.keys(this.bank) as SampleName[]).filter((k) => (this.bank[k]?.length ?? 0) > 0);
+  }
+
+  private loadSamples(): void {
+    if (this.bankRequested || !this.ctx) return;
+    this.bankRequested = true;
+    loadSampleBank(this.ctx, this.sampleBase)
+      .then((bank) => {
+        this.bank = bank;
+        if (this.crowdRunning) this.startCrowdBed();
+      })
+      .catch(() => {
+        // Keep the synthesized sounds.
+      });
+  }
+
+  /** Plays a random variant of a sample group; false if it isn't loaded (use the fallback). */
+  private sample(name: SampleName, dest: AudioNode, gain: number, rate = 1): boolean {
+    const list = this.bank[name];
+    if (!this.ctx || !list || list.length === 0) return false;
+    let i = Math.floor(Math.random() * list.length);
+    if (list.length > 1 && i === this.lastVariant[name]) i = (i + 1) % list.length;
+    this.lastVariant[name] = i;
+    const src = this.ctx.createBufferSource();
+    src.buffer = list[i]!;
+    src.playbackRate.value = rate;
+    const g = this.ctx.createGain();
+    g.gain.value = Math.max(0, gain);
+    src.connect(g).connect(dest);
+    src.start();
+    return true;
   }
 
   setVolumes(master: number, sfx: number, crowd: number): void {
@@ -137,9 +188,26 @@ export class AudioEngine {
 
   kick(x: number, z: number, power: number, kind: string): void {
     if (!this.ctx) return;
+    if (kind === 'throw') {
+      // A keeper's throw leaves the hands: no foot-on-ball sound.
+      this.whoosh(x, z);
+      return;
+    }
     const { pan, gain } = this.spatial(x, z);
     const d = this.out(pan);
     const p = Math.min(1, Math.max(0.15, power));
+    const jitter = 0.94 + Math.random() * 0.12;
+    const light = kind === 'push' || kind === 'flick' || kind === 'header' || (kind === 'pass' && p < 0.55);
+    if (light) {
+      if (this.sample('touch', d, gain * (0.4 + 0.5 * p), (kind === 'header' ? 1.25 : 1) * jitter)) {
+        if (kind === 'header') this.tone(260, 200, 0.06, gain * 0.15, 'triangle', d);
+        return;
+      }
+    } else if (this.sample('kick', d, gain * (0.5 + 0.5 * p), jitter * (1.06 - 0.12 * p))) {
+      // A little synthetic low end gives the hardest strikes extra weight.
+      if (p > 0.6) this.tone(110, 45, 0.12 + 0.08 * p, gain * 0.3 * (p - 0.4), 'sine', d);
+      return;
+    }
     const soft = kind === 'push' || kind === 'pass' || kind === 'header';
     this.tone(soft ? 160 : 120, 45, 0.12 + 0.08 * p, gain * (0.35 + 0.55 * p), 'sine', d);
     this.burst(0.05 + 0.04 * p, gain * (0.25 + 0.5 * p), 'bandpass', soft ? 1400 : 900, 1.2, d);
@@ -157,9 +225,10 @@ export class AudioEngine {
         for (const [f, a] of [[523, 1], [1312, 0.6], [2160, 0.35], [3011, 0.2]] as const) {
           this.tone(f, f * 0.995, 0.9 + v * 0.6, gain * a * (0.15 + 0.35 * v), 'sine', d);
         }
-        this.burst(0.03, gain * 0.4 * v, 'highpass', 2500, 0.7, d);
+        if (!this.sample('wall', d, gain * 0.45 * v, 1.6)) this.burst(0.03, gain * 0.4 * v, 'highpass', 2500, 0.7, d);
         break;
       case 'wall':
+        if (this.sample('wall', d, gain * (0.2 + 0.8 * v), 0.95 + Math.random() * 0.1)) break;
         this.tone(95, 55, 0.18, gain * 0.5 * v, 'sine', d);
         this.burst(0.16, gain * 0.35 * v, 'bandpass', 520, 2.5, d);
         this.burst(0.25, gain * 0.12 * v, 'bandpass', 1800, 6, d);
@@ -168,11 +237,13 @@ export class AudioEngine {
         this.burst(0.35, gain * 0.5 * Math.min(1, speed / 15), 'highpass', 1800, 0.5, d, 0.02);
         break;
       case 'body':
+        if (this.sample('touch', d, gain * 0.45 * v, 0.8)) break;
         this.tone(130, 60, 0.08, gain * 0.35 * v, 'sine', d);
         break;
       case 'ceiling':
         break;
       default:
+        if (this.sample('bounce', d, gain * (0.25 + 0.75 * v), 0.88 + 0.22 * v + Math.random() * 0.08)) break;
         this.tone(90, 50, 0.12, gain * 0.45 * v, 'sine', d);
         this.burst(0.04, gain * 0.15 * v, 'lowpass', 600, 0.7, d);
     }
@@ -251,6 +322,19 @@ export class AudioEngine {
     src.loop = true;
     src.connect(this.crowdFilter);
     src.start();
+    this.startCrowdBed();
+  }
+
+  /** The recorded crowd loop, once loaded; the filtered noise then only adds the roar. */
+  private startCrowdBed(): void {
+    const buf = this.bank.crowd?.[0];
+    if (!this.ctx || this.crowdBed || !buf) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    src.connect(this.crowdBedGain);
+    src.start(0, Math.random() * buf.duration);
+    this.crowdBed = src;
   }
 
   /** excitement 0..1, called every frame. */
@@ -258,13 +342,22 @@ export class AudioEngine {
     if (!this.ctx || !this.crowdRunning) return;
     const target = active ? 0.05 + excitement * 0.25 : 0.02;
     this.crowdLevel += (target - this.crowdLevel) * Math.min(1, dt * (target > this.crowdLevel ? 4 : 0.8));
+    this.swell *= Math.exp(-dt / 1.4);
     const t = this.ctx.currentTime;
-    this.crowdGain.gain.setTargetAtTime(this.crowdLevel * this.volumes.crowd, t, 0.1);
+    const bed = this.crowdBed !== null;
+    // With the recording playing, the noise layer drops back to an excitement-driven roar.
+    const noise = bed ? this.crowdLevel * excitement * 0.8 : this.crowdLevel;
+    this.crowdGain.gain.setTargetAtTime(noise * this.volumes.crowd, t, 0.1);
     this.crowdFilter.frequency.setTargetAtTime(500 + excitement * 900, t, 0.2);
+    if (bed) {
+      const level = (active ? 0.22 + 0.5 * excitement : 0.1) + this.swell;
+      this.crowdBedGain.gain.setTargetAtTime(level * this.volumes.crowd, t, 0.15);
+    }
   }
 
   roar(size: number): void {
     if (!this.ctx) return;
+    this.swell = Math.max(this.swell, 0.7 * size);
     const ctx = this.ctx;
     const t = ctx.currentTime;
     const src = ctx.createBufferSource();

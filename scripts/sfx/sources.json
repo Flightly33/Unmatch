@@ -1,0 +1,73 @@
+{
+  "note": "Recordings found through Openverse (https://openverse.org, source: Freesound) on 2026-12-10. All are CC0 1.0 (public domain dedication). make_sfx.py downloads the preview files listed here and cuts the game samples from them.",
+  "sources": {
+    "418552": {
+      "title": "Kicking the ball.WAV",
+      "creator": "14FPanskaBubik_Lukas",
+      "license": "CC0 1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "openverse_id": "c3ff5eea-0c5b-49dd-9238-6112c904f42f",
+      "landing_url": "https://freesound.org/people/14FPanskaBubik_Lukas/sounds/418552",
+      "file_url": "https://cdn.freesound.org/previews/418/418552_8333239-hq.mp3"
+    },
+    "446639": {
+      "title": "Ball Kick",
+      "creator": "Nicolas4677",
+      "license": "CC0 1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "openverse_id": "c3d33341-1774-4aa4-a949-d3ccb177236b",
+      "landing_url": "https://freesound.org/people/Nicolas4677/sounds/446639",
+      "file_url": "https://cdn.freesound.org/previews/446/446639_9134393-hq.mp3"
+    },
+    "594142": {
+      "title": "Playing with soccer ball.wav",
+      "creator": "Kiano.ow",
+      "license": "CC0 1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "openverse_id": "67f6e798-a7d2-4f37-95b9-a01890d88605",
+      "landing_url": "https://freesound.org/people/Kiano.ow/sounds/594142",
+      "file_url": "https://cdn.freesound.org/previews/594/594142_12624077-hq.mp3"
+    },
+    "261267": {
+      "title": "Soccer Kick.wav",
+      "creator": "musita182",
+      "license": "CC0 1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "openverse_id": "d61c4716-7ab0-4f91-9422-6a6f997f8a5a",
+      "landing_url": "https://freesound.org/people/musita182/sounds/261267",
+      "file_url": "https://cdn.freesound.org/previews/261/261267_2399519-hq.mp3"
+    },
+    "543167": {
+      "title": "kicking a ball against a wall OWI.wav",
+      "creator": "1skyland",
+      "license": "CC0 1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "openverse_id": "8f5c0809-155e-461f-b4a5-3273562d7e30",
+      "landing_url": "https://freesound.org/people/1skyland/sounds/543167",
+      "file_url": "https://cdn.freesound.org/previews/543/543167_9915489-hq.mp3"
+    },
+    "405314": {
+      "title": "outdoor community festival crowd ext medium meal time english and german voices and movement everywhere3 kicking soccer ball right.wav",
+      "creator": "kyles",
+      "license": "CC0 1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "openverse_id": "95a5c4e1-a84c-4ba7-9863-3ab0b9d05a1a",
+      "landing_url": "https://freesound.org/people/kyles/sounds/405314",
+      "file_url": "https://cdn.freesound.org/previews/405/405314_612689-hq.mp3"
+    }
+  },
+  "oneshots": [
+    { "file": "kick-1.mp3", "source": "418552", "search_start": 0.75, "search_length": 0.25, "max_length": 0.42 },
+    { "file": "kick-2.mp3", "source": "446639", "search_start": 0.02, "search_length": 0.20, "max_length": 0.40 },
+    { "file": "touch-1.mp3", "source": "594142", "search_start": 0.98, "search_length": 0.10, "max_length": 0.12 },
+    { "file": "touch-2.mp3", "source": "594142", "search_start": 1.11, "search_length": 0.10, "max_length": 0.30 },
+    { "file": "touch-3.mp3", "source": "594142", "search_start": 1.45, "search_length": 0.10, "max_length": 0.25 },
+    { "file": "bounce-1.mp3", "source": "261267", "search_start": 0.02, "search_length": 0.15, "max_length": 0.30 },
+    { "file": "wall-1.mp3", "source": "543167", "search_start": 0.84, "search_length": 0.15, "max_length": 0.55 },
+    { "file": "wall-2.mp3", "source": "543167", "search_start": 1.54, "search_length": 0.15, "max_length": 0.55 },
+    { "file": "wall-3.mp3", "source": "543167", "search_start": 0.18, "search_length": 0.20, "max_length": 0.55 }
+  ],
+  "loops": [
+    { "file": "crowd-loop.mp3", "source": "405314", "start": 51.0, "length": 24.0, "rms_dbfs": -20, "kbps": 56 }
+  ]
+}
