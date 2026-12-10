@@ -63,6 +63,36 @@ export const ACTION_ORDER: ActionName[] = [
 
 export type Bindings = Record<ActionName, string[]>;
 
+/**
+ * Simple (default): fewer keys, with context deciding what a key does. C slides, or dives
+ * as the keeper; E pushes the ball ahead when you have it and dashes when you don't; Pass
+ * tapped passes, held with the ball at your feet lobs. Advanced: every action on its own key.
+ */
+export type ControlScheme = 'simple' | 'advanced';
+
+/** Actions shown (guides, rebinding) in the Simple scheme; the others still work if pressed. */
+export const SIMPLE_ACTIONS: readonly ActionName[] = [
+  'forward', 'back', 'left', 'right', 'sprint', 'shoot', 'pass', 'jump', 'slide', 'push', 'ballCam',
+];
+
+/** Label/help overrides for actions whose meaning widens in the Simple scheme. */
+export const SIMPLE_INFO: Partial<Record<ActionName, { label: string; help: string }>> = {
+  shoot: { label: 'Shoot / tackle', help: 'Hold to charge, release to shoot at the crosshair. Without the ball: volley, header, or tackle a nearby opponent' },
+  pass: { label: 'Pass / lob', help: 'Tap to pass toward the crosshair (snaps to a teammate). Hold with the ball at your feet to lob' },
+  slide: { label: 'Slide / dive', help: 'Slide tackle. As the goalkeeper: dive toward the crosshair' },
+  push: { label: 'Burst', help: 'With the ball: knock it ahead and chase it. Without: a quick dash' },
+};
+
+export function actionInfo(a: ActionName, scheme: ControlScheme): { label: string; help: string } {
+  const base = ACTIONS[a];
+  const o = scheme === 'simple' ? SIMPLE_INFO[a] : undefined;
+  return { label: o?.label ?? base.label, help: o?.help ?? base.help };
+}
+
+export function schemeActions(scheme: ControlScheme): readonly ActionName[] {
+  return scheme === 'simple' ? SIMPLE_ACTIONS : ACTION_ORDER;
+}
+
 export const DEFAULT_BINDINGS: Bindings = {
   forward: ['KeyW', 'ArrowUp'],
   back: ['KeyS', 'ArrowDown'],
@@ -123,6 +153,19 @@ export const GAMEPAD = {
   ballCam: 11, // R3
   pause: 9, // Start / Options
 } as const;
+
+export const GAMEPAD_GUIDE_SIMPLE: [string, string][] = [
+  ['Left stick', 'Move'],
+  ['Right stick', 'Camera / aim'],
+  ['RT', 'Shoot (hold to charge) / tackle'],
+  ['RB', 'Pass (hold with the ball to lob)'],
+  ['LT', 'Sprint'],
+  ['A / Cross', 'Jump / flick'],
+  ['B / Circle', 'Slide tackle / keeper dive'],
+  ['X / Square', 'Burst: push the ball ahead, or dash'],
+  ['R3', 'Ball camera'],
+  ['Start', 'Pause'],
+];
 
 export const GAMEPAD_GUIDE: [string, string][] = [
   ['Left stick', 'Move'],

@@ -3,12 +3,15 @@
 // than a sim tick are latched so quick taps are never lost between fixed steps.
 
 import { BTN, type PlayerInput } from '../../sim';
-import { ACTIONS, ACTION_ORDER, GAMEPAD, type ActionName, type Bindings } from './bindings';
+import { ACTIONS, ACTION_ORDER, GAMEPAD, type ActionName, type Bindings, type ControlScheme } from './bindings';
+import { SimpleMapper, type InputContext } from './simple';
 
 export interface LookDelta {
   yaw: number;
   pitch: number;
 }
+
+export type { InputContext };
 
 export class InputManager {
   private readonly held = new Set<string>();
@@ -29,6 +32,8 @@ export class InputManager {
   /** Set while a rebinding prompt is open so keys are captured there instead. */
   captureHandler: ((code: string) => void) | null = null;
   gamepadConnected = false;
+  scheme: ControlScheme = 'simple';
+  private readonly simple = new SimpleMapper();
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -237,11 +242,13 @@ export class InputManager {
     camYaw: number,
     aimO: { x: number; y: number; z: number },
     aimD: { x: number; y: number; z: number },
+    ctx?: InputContext,
   ): void {
     if (!this.enabled) {
       inp.moveX = inp.moveZ = 0;
       inp.buttons = 0;
       this.latched = 0;
+      this.simple.reset();
       return;
     }
     let f = this.axis('forward', 'back');
@@ -268,9 +275,11 @@ export class InputManager {
     inp.aimDX = aimD.x;
     inp.aimDY = aimD.y;
     inp.aimDZ = aimD.z;
-    inp.buttons = this.heldBits() | this.latched;
+    const raw = this.heldBits() | this.latched;
+    inp.buttons = this.scheme === 'simple' && ctx ? this.simple.map(raw, ctx) : raw;
     this.latched = 0;
   }
+
 
   /** Is a button for this action currently held (for HUD hints). */
   isHeld(a: ActionName): boolean {

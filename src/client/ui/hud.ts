@@ -4,7 +4,7 @@
 
 import type { PlayerState, World } from '../../sim';
 import { BRAND } from '../branding';
-import { codeLabel, type ActionName, type Bindings } from '../input/bindings';
+import { codeLabel, type ActionName, type Bindings, type ControlScheme } from '../input/bindings';
 import { formatClock, h, setStyle, setText, show } from './dom';
 
 export interface ScreenPoint {
@@ -58,6 +58,7 @@ export class Hud {
   private bannerUntil = 0;
   private bannerQueue: { big: string; sub: string; cls: string; ms: number }[] = [];
   private bindings: Bindings;
+  private scheme: ControlScheme = 'simple';
   private hintKey = '';
   helpVisible = false;
 
@@ -130,30 +131,44 @@ export class Hud {
       this.help,
     );
     parent.append(this.root);
-    this.setBindings(bindings);
+    this.setControls(bindings, 'simple');
   }
 
-  setBindings(b: Bindings): void {
+  setControls(b: Bindings, scheme: ControlScheme): void {
     this.bindings = b;
+    this.scheme = scheme;
     this.hintKey = '';
     const k = (a: ActionName): string => b[a].map(codeLabel).join(' / ') || 'unbound';
+    const rows: [string, string][] =
+      scheme === 'simple'
+        ? [
+            ['Move', `${k('forward')} ${k('left')} ${k('back')} ${k('right')}`],
+            ['Shoot / tackle (hold to charge)', k('shoot')],
+            ['Pass (hold with the ball = lob)', k('pass')],
+            ['Sprint', k('sprint')],
+            ['Jump / flick', k('jump')],
+            ['Slide tackle / keeper dive', k('slide')],
+            ['Burst: push the ball, or dash', k('push')],
+            ['Ball camera', k('ballCam')],
+          ]
+        : [
+            ['Move', `${k('forward')} ${k('left')} ${k('back')} ${k('right')}`],
+            ['Shoot / tackle (hold)', k('shoot')],
+            ['Pass (hold = driven)', k('pass')],
+            ['Lob pass', k('lob')],
+            ['Push ball', k('push')],
+            ['Jump / flick', k('jump')],
+            ['Sprint', k('sprint')],
+            ['Slide tackle', k('slide')],
+            ['Defensive stance', k('stance')],
+            ['Dive', k('dive')],
+            ['Dash', k('dash')],
+            ['Ball camera', k('ballCam')],
+          ];
     this.help.replaceChildren(
-      h('h3', {}, 'Controls'),
-      ...([
-        ['Move', `${k('forward')} ${k('left')} ${k('back')} ${k('right')}`],
-        ['Shoot / tackle (hold)', k('shoot')],
-        ['Pass (hold = driven)', k('pass')],
-        ['Lob pass', k('lob')],
-        ['Push ball', k('push')],
-        ['Jump / flick', k('jump')],
-        ['Sprint', k('sprint')],
-        ['Slide tackle', k('slide')],
-        ['Defensive stance', k('stance')],
-        ['Dive', k('dive')],
-        ['Dash', k('dash')],
-        ['Ball camera', k('ballCam')],
-      ] as [string, string][]).map(([a, c]) => h('div', { class: 'row' }, h('span', {}, a), h('kbd', {}, c))),
-      h('p', {}, 'Press H to hide'),
+      h('h3', {}, scheme === 'simple' ? 'Controls (Simple)' : 'Controls (Advanced)'),
+      ...rows.map(([a, c]) => h('div', { class: 'row' }, h('span', {}, a), h('kbd', {}, c))),
+      h('p', {}, 'Press H to hide · switch style in Settings → Controls'),
     );
   }
 
@@ -197,6 +212,23 @@ export class Hud {
     if (full === this.hintKey) return;
     this.hintKey = full;
     const k = (a: ActionName): string => this.key(a);
+    const simple = this.scheme === 'simple';
+    const padSimple: Record<string, string> = {
+      ball: 'RT shoot · RB pass (hold: lob) · X burst · A flick',
+      hold: 'RT punt · RB throw',
+      def: 'RT tackle · B slide',
+      gkdef: 'B dive · RT tackle',
+      gk: 'B dive · RT clear · A jump',
+      free: 'RT volley / header · RB first-time pass · A jump',
+    };
+    const kbSimple: Record<string, string> = {
+      ball: `${k('shoot')} shoot · ${k('pass')} pass (hold: lob) · ${k('push')} burst · ${k('jump')} flick`,
+      hold: `${k('shoot')} punt · ${k('pass')} throw`,
+      def: `${k('shoot')} tackle · ${k('slide')} slide`,
+      gkdef: `${k('slide')} dive · ${k('shoot')} tackle`,
+      gk: `${k('slide')} dive · ${k('shoot')} clear · ${k('jump')} jump`,
+      free: `${k('shoot')} volley / header · ${k('pass')} first-time pass · ${k('jump')} jump`,
+    };
     const pad: Record<string, string> = {
       ball: 'RT shoot · RB pass · LB lob · X push · A flick',
       hold: 'RT punt · RB throw',
@@ -213,7 +245,8 @@ export class Hud {
       gk: `${k('dive')} dive · ${k('shoot')} volley/clear · ${k('jump')} jump`,
       free: `${k('shoot')} volley / header · ${k('pass')} first-time pass · ${k('jump')} jump`,
     };
-    const text = key === 'none' ? '' : (gamepad ? pad : kb)[key] ?? '';
+    const table = simple ? (gamepad ? padSimple : kbSimple) : gamepad ? pad : kb;
+    const text = key === 'none' ? '' : table[key] ?? '';
     setText(this.hints, text);
   }
 

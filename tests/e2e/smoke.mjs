@@ -10,7 +10,7 @@
 // It is not a package dependency because many dev machines/CI images already ship one.
 // The game exposes `window.__unmatch` (state + an input override hook). The test reads
 // state and steers the human through the normal input path. The one shortcut: the
-// full-time step jumps the clock (and breaks a tie to skip golden goal), because it
+// full-time step jumps the clock (and sets a two-goal lead to skip golden goal), because it
 // tests the end-of-match flow, not five minutes of play.
 
 import { createRequire } from 'node:module';
@@ -195,9 +195,11 @@ async function main() {
       await page.evaluate(() => {
         const w = window.__unmatch.app.session.world;
         w.match.clock = Math.min(w.match.clock, 1.5);
-        if (w.match.score[0] === w.match.score[1]) w.match.score[0] += 1;
+        // Two clear goals, so a late bot goal can't send it to golden goal.
+        w.match.score[0] = w.match.score[1] + 2;
       });
-      await waitFor(page, (s) => s.phase === 'ended', 'match end', 15000);
+      // Allow for one more goal celebration + kickoff in a slow software-rendered browser.
+      await waitFor(page, (s) => s.phase === 'ended', 'match end', 30000);
       await waitFor(page, (s) => s.appState === 'results' && s.menu === 'results', 'results screen', 10000);
       const text = await page.locator('#menu').innerText();
       assert(/VICTORY|DEFEAT|DRAW/.test(text), 'results title missing');
@@ -232,17 +234,27 @@ async function main() {
       await menuButton(page, before[0].toUpperCase() + before.slice(1)).click();
     });
 
-    await step('controls: rebinding a key captures, saves and resets', async () => {
+    await step('controls: Simple by default, rebinding saves and resets, Advanced shows every action', async () => {
       await page.locator('#menu .tabs button:has-text("Controls")').click();
-      const row = page.locator('#menu .set-row', { hasText: 'Lob pass' }).first();
+      const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('unmatch.settings.v1') || '{}'));
+      assert(await page.locator('#menu .set-row', { hasText: 'Control style' }).count() === 1, 'no control style setting');
+      assert(await page.locator('#menu .set-row', { hasText: 'Lob pass' }).count() === 0, 'Simple scheme should hide the separate lob key');
+      const row = page.locator('#menu .set-row', { hasText: 'Burst' }).first();
       await row.locator('button.bind').first().click();
       await page.keyboard.press('KeyG');
       await page.waitForTimeout(200);
-      const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('unmatch.settings.v1') || '{}').bindings?.lob);
-      assert(Array.isArray(saved) && saved[0] === 'KeyG', `lob binding not saved: ${JSON.stringify(saved)}`);
+      let st = await saved();
+      assert(st.bindings?.push?.[0] === 'KeyG', `burst binding not saved: ${JSON.stringify(st.bindings?.push)}`);
       await menuButton(page, 'Reset to defaults').click();
-      const reset = await page.evaluate(() => JSON.parse(localStorage.getItem('unmatch.settings.v1') || '{}').bindings?.lob);
-      assert(reset && reset[0] === 'KeyF', `reset did not restore lob: ${JSON.stringify(reset)}`);
+      st = await saved();
+      assert(st.bindings?.push?.[0] === 'KeyE', `reset did not restore burst: ${JSON.stringify(st.bindings?.push)}`);
+      await menuButton(page, 'Advanced').click();
+      st = await saved();
+      assert(st.controlScheme === 'advanced', 'advanced scheme not saved');
+      assert(await page.locator('#menu .set-row', { hasText: 'Lob pass' }).count() === 1, 'Advanced scheme should list the lob key');
+      await menuButton(page, 'Simple').click();
+      st = await saved();
+      assert(st.controlScheme === 'simple', 'simple scheme not restored');
       await menuButton(page, 'Back').click();
       await waitFor(page, (s) => s.menu === 'main', 'main menu');
     });

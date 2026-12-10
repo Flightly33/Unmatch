@@ -2,7 +2,7 @@
 // values fall back to defaults so a stale or hand-edited save can never break the game.
 
 import { STORAGE_PREFIX } from './branding';
-import { ACTION_ORDER, DEFAULT_BINDINGS, RESERVED_CODES, type Bindings } from './input/bindings';
+import { ACTION_ORDER, DEFAULT_BINDINGS, RESERVED_CODES, type Bindings, type ControlScheme } from './input/bindings';
 
 export type QualityPreset = 'low' | 'medium' | 'high';
 
@@ -27,6 +27,7 @@ export interface Settings {
   sfxVolume: number;
   crowdVolume: number;
   // Controls
+  controlScheme: ControlScheme;
   bindings: Bindings;
   // Profile
   playerName: string;
@@ -49,6 +50,7 @@ export const DEFAULT_SETTINGS: Settings = {
   masterVolume: 0.8,
   sfxVolume: 0.9,
   crowdVolume: 0.6,
+  controlScheme: 'simple',
   bindings: structuredClone(DEFAULT_BINDINGS),
   playerName: 'You',
 };
@@ -90,6 +92,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     masterVolume: num(r.masterVolume, d.masterVolume, 0, 1),
     sfxVolume: num(r.sfxVolume, d.sfxVolume, 0, 1),
     crowdVolume: num(r.crowdVolume, d.crowdVolume, 0, 1),
+    controlScheme: r.controlScheme === 'advanced' ? 'advanced' : 'simple',
     bindings,
     playerName: name || d.playerName,
   };

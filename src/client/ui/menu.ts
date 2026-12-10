@@ -4,13 +4,16 @@
 import type { Difficulty, PlayerStats, World } from '../../sim';
 import { BRAND } from '../branding';
 import {
-  ACTIONS,
   ACTION_ORDER,
   DEFAULT_BINDINGS,
   GAMEPAD_GUIDE,
+  GAMEPAD_GUIDE_SIMPLE,
   RESERVED_CODES,
+  actionInfo,
   codeLabel,
+  schemeActions,
   type ActionName,
+  type ControlScheme,
 } from '../input/bindings';
 import type { InputManager } from '../input/input';
 import type { QualityPreset, Settings } from '../settings';
@@ -194,10 +197,11 @@ export class Menu {
 
   private controlsScreen(): HTMLElement {
     const b = this.settings.bindings;
+    const scheme = this.settings.controlScheme;
     const kb = h('div', { class: 'guide' });
-    for (const a of ACTION_ORDER) {
+    for (const a of schemeActions(scheme)) {
       if (a === 'back' || a === 'left' || a === 'right') continue;
-      const info = ACTIONS[a];
+      const info = actionInfo(a, scheme);
       const label = a === 'forward' ? 'Move' : info.label;
       const keys = a === 'forward' ? [b.forward, b.left, b.back, b.right].map((c) => c.map(codeLabel)[0] ?? '-').join(' ') : b[a].map(codeLabel).join(' / ') || 'unbound';
       kb.append(h('div', { class: 'g-row' }, h('div', { class: 'g-act' }, label, h('small', {}, a === 'forward' ? 'Relative to the camera' : info.help)), h('kbd', {}, keys)));
@@ -205,7 +209,7 @@ export class Menu {
     kb.append(h('div', { class: 'g-row' }, h('div', { class: 'g-act' }, 'Camera / aim', h('small', {}, 'Mouse (click the game to capture the pointer)')), h('kbd', {}, 'Mouse')));
     kb.append(h('div', { class: 'g-row' }, h('div', { class: 'g-act' }, 'Pause / menu'), h('kbd', {}, 'Esc')));
     const pad = h('div', { class: 'guide pad' });
-    for (const [k, v] of GAMEPAD_GUIDE) pad.append(h('div', { class: 'g-row' }, h('div', { class: 'g-act' }, v), h('kbd', {}, k)));
+    for (const [k, v] of scheme === 'simple' ? GAMEPAD_GUIDE_SIMPLE : GAMEPAD_GUIDE) pad.append(h('div', { class: 'g-row' }, h('div', { class: 'g-act' }, v), h('kbd', {}, k)));
     return h(
       'div',
       { class: 'panel wide' },
@@ -316,8 +320,19 @@ export class Menu {
           this.slider('Crowd', s.crowdVolume, 0, 1, 0.01, pct, (v) => ((s.crowdVolume = v), change())),
         ];
       case 'controls': {
-        const rows: HTMLElement[] = [];
-        for (const a of ACTION_ORDER) {
+        const rows: HTMLElement[] = [
+          h(
+            'div',
+            { class: 'set-row' },
+            h('span', { class: 'set-label' }, 'Control style', h('small', {}, s.controlScheme === 'simple' ? 'Fewer keys; context picks the move (C slides or dives, E pushes or dashes, hold Pass to lob)' : 'Every action on its own key')),
+            this.segmented<ControlScheme>([['simple', 'Simple'], ['advanced', 'Advanced']], s.controlScheme, (v) => {
+              s.controlScheme = v;
+              change();
+              rerender();
+            }),
+          ),
+        ];
+        for (const a of schemeActions(s.controlScheme)) {
           const slots = h('div', { class: 'binds' });
           for (let i = 0; i < 2; i++) {
             const code = s.bindings[a][i];
@@ -325,7 +340,7 @@ export class Menu {
             b.addEventListener('click', () => this.capture(a, i, b, s, change, rerender));
             slots.append(b);
           }
-          rows.push(h('div', { class: 'set-row' }, h('span', { class: 'set-label' }, ACTIONS[a].label), slots));
+          rows.push(h('div', { class: 'set-row' }, h('span', { class: 'set-label' }, actionInfo(a, s.controlScheme).label), slots));
         }
         rows.push(
           h(

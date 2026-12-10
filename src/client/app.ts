@@ -233,13 +233,14 @@ export class App {
     if (persist) saveSettings(s);
     this.renderer.applySettings(s);
     this.input.setBindings(s.bindings);
+    this.input.scheme = s.controlScheme;
     this.input.mouseSensitivity = s.mouseSensitivity;
     this.input.padSensitivity = s.gamepadSensitivity;
     this.input.invertY = s.invertY;
     this.camRig.distance = s.cameraDistance;
     this.camRig.baseFov = s.fov;
     this.audio.setVolumes(s.masterVolume, s.sfxVolume, s.crowdVolume);
-    this.hud.setBindings(s.bindings);
+    this.hud.setControls(s.bindings, s.controlScheme);
     this.menu.updateSettings(s);
     if (qualityChanged && this.session) {
       // Shadows / crowd density are baked into the stadium build.
@@ -318,7 +319,9 @@ export class App {
     if (simulate && !this.debugFreeze) {
       alpha = s.update(dtReal, (inp) => {
         this.camRig.aimRay(this.aimO, this.aimD);
-        this.input.fill(inp, this.camRig.forwardYaw, this.aimO, this.aimD);
+        const meNow = s.humanId >= 0 ? w.players[s.humanId] : undefined;
+        const own = !!meNow && w.ball.owner === meNow.id;
+        this.input.fill(inp, this.camRig.forwardYaw, this.aimO, this.aimD, meNow ? { hasBall: own, holding: own && w.ball.held, isGK: meNow.isGK } : undefined);
         if (this.testInput) this.testInput(inp, w);
       });
       s.drainEvents(this.events);
