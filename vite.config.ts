@@ -10,6 +10,7 @@ export default defineConfig({
   },
   server: {
     host: true,
+    allowedHosts: [process.env.RAILWAY_PUBLIC_DOMAIN].filter(Boolean) as string[],
     port: 5173,
   },
   preview: {
