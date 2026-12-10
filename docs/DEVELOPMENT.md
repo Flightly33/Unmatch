@@ -148,7 +148,7 @@ Legend: [x] done & tested · [~] partial · [ ] not started
 - **Characters are segmented figures** (no skinning): sculpted and painted now, but joints can
   still show creases in extreme poses. Art direction is an open question; the rig's joint set
   allows swapping in skinned glTF later.
-- **Bundle**: main chunk ~794 KB (~218 KB gzip), plus 204 KB of sound clips; the Colyseus SDK (~55 KB gzip) loads only when
+- **Bundle**: main chunk ~813 KB (~224 KB gzip), plus 204 KB of sound clips; the Colyseus SDK (~55 KB gzip) loads only when
   a player opens online play. Splitting three.js into its own chunk would help caching.
 - **Branding**: "UNMATCH" is close to Rematch and to the Unmatched board game; see README.
 - **Online play has only been tested on localhost** (and with simulated latency in unit tests).
