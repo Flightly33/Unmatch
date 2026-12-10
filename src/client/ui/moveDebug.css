@@ -1,0 +1,86 @@
+/* Development-only movement overlay (ui/moveDebug.ts). */
+.move-debug {
+  position: fixed;
+  top: 150px;
+  right: 12px;
+  width: 300px;
+  max-height: calc(100vh - 176px);
+  overflow-y: auto;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(4, 8, 20, 0.88);
+  border: 1px solid rgba(120, 190, 255, 0.25);
+  color: #dfe9ff;
+  font: 11px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  z-index: 50;
+  pointer-events: auto;
+}
+.move-debug .md-head {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  color: #8fd4ff;
+}
+.move-debug .md-graph {
+  display: block;
+  width: 100%;
+  height: 56px;
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: 4px;
+}
+.move-debug .md-readout {
+  margin: 6px 0;
+  white-space: pre-wrap;
+}
+.move-debug .md-buttons {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.move-debug button {
+  flex: 1;
+  padding: 3px 6px;
+  font: inherit;
+  color: inherit;
+  background: rgba(120, 190, 255, 0.15);
+  border: 1px solid rgba(120, 190, 255, 0.3);
+  border-radius: 4px;
+  cursor: pointer;
+}
+.move-debug .md-note {
+  color: #ffcf6e;
+  margin-bottom: 4px;
+}
+.move-debug .md-filter {
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 6px;
+  padding: 3px 6px;
+  font: inherit;
+  color: inherit;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 4px;
+}
+.move-debug .md-row {
+  display: grid;
+  grid-template-columns: 118px 1fr 44px;
+  align-items: center;
+  gap: 6px;
+}
+.move-debug .md-row input {
+  width: 100%;
+  margin: 2px 0;
+}
+.move-debug .md-key {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.move-debug .md-val {
+  text-align: right;
+}
+.move-debug .md-row.changed .md-key,
+.move-debug .md-row.changed .md-val {
+  color: #ffcf6e;
+}

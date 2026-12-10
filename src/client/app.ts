@@ -4,7 +4,7 @@
 // match playing behind the main menu.
 
 import * as THREE from 'three';
-import { attackSign, DT, type SimEvent, type World } from '../sim';
+import { attackSign, DT, MOVE, surgeLevel, type SimEvent, type World } from '../sim';
 import { AudioEngine } from './audio/audio';
 import { BRAND } from './branding';
 import { GameSession, SNAP_STRIDE, type PlaySession, type SessionOptions } from './game/session';
@@ -27,6 +27,14 @@ import { Toasts } from './ui/toasts';
 type AppState = 'menu' | 'playing' | 'paused' | 'results';
 
 const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
+/** Surge streak motes per second at full drive (alternating boots). */
+const SURGE_STREAK_RATE = 150;
+
+/** 0 at jog pace, 1 at full sprint: drives the camera's speed FOV. */
+function sprintAmount(speed: number): number {
+  const t = Math.min(1, Math.max(0, (speed - MOVE.jogSpeed) / (MOVE.sprintSpeed - MOVE.jogSpeed)));
+  return t * t * (3 - 2 * t);
+}
 function lerpAngle(a: number, b: number, t: number): number {
   let d = b - a;
   d = Math.atan2(Math.sin(d), Math.cos(d));
@@ -63,8 +71,11 @@ export class App {
   private slowMoT = 0;
   private endedAt = -1;
   private readonly clickToPlay: HTMLElement;
+  /** Development builds only (see ui/moveDebug.ts). */
+  private moveDebug: import('./ui/moveDebug').MoveDebug | null = null;
   private readonly aimO = new THREE.Vector3();
   private readonly aimD = new THREE.Vector3();
+  private readonly tmpFoot = new THREE.Vector3();
   private readonly projV = new THREE.Vector3();
   private readonly camFwd = new THREE.Vector3();
   private lastPhase = '';
@@ -134,6 +145,14 @@ export class App {
     uiRoot.append(this.clickToPlay);
     this.clickToPlay.style.display = 'none';
     this.toasts = new Toasts(uiRoot);
+    if (import.meta.env.DEV) {
+      // Movement debug overlay with live tuning: F8, or start with ?debug=move. The DEV branch
+      // (and so the module) is compiled out of production builds.
+      const startVisible = new URLSearchParams(location.search).get('debug') === 'move';
+      void import('./ui/moveDebug').then(({ MoveDebug }) => {
+        this.moveDebug = new MoveDebug(uiRoot, startVisible);
+      });
+    }
 
     this.renderer.scene.add(this.ballView.group, this.effects.points);
     this.applySettings(settings, false);
@@ -566,7 +585,21 @@ export class App {
       const yaw = lerpAngle(s.prev[o + 3]!, s.cur[o + 3]!, alpha);
       ctx.hasBall = w.ball.owner === p.id;
       ctx.holding = ctx.hasBall && w.ball.held;
-      this.views[p.id]!.update(p, ctx, x, y, z, yaw, ctx.hasBall);
+      const view = this.views[p.id]!;
+      view.update(p, ctx, x, y, z, yaw, ctx.hasBall);
+      // Surge: blue streaks shed from both boots while the burst is driving.
+      const level = surgeLevel(p);
+      if (level > 0.05 && ctx.dt > 0) {
+        view.surgeEmit += SURGE_STREAK_RATE * level * ctx.dt;
+        while (view.surgeEmit >= 1) {
+          view.surgeEmit -= 1;
+          const foot = view.surgeFoot++ % 2 === 0 ? view.rig.footL : view.rig.footR;
+          foot.getWorldPosition(this.tmpFoot);
+          this.effects.streak(this.tmpFoot.x, this.tmpFoot.y, this.tmpFoot.z, p.vel.x, p.vel.z, level);
+        }
+      } else {
+        view.surgeEmit = 0;
+      }
     }
     const b = w.ball;
     this.ballView.update(ctx.ballX, ctx.ballY, ctx.ballZ, b.spin.x, b.spin.y, b.spin.z, Math.hypot(b.vel.x, b.vel.y, b.vel.z), ctx.dt, b.held);
@@ -585,14 +618,16 @@ export class App {
     }
     this.camRig.update(dtReal, w.arena, camTarget, { x: ctx.ballX, y: ctx.ballY, z: ctx.ballZ }, {
       hasBall: !!me && b.owner === me.id,
-      sprinting: !!me && me.sprinting && Math.hypot(me.vel.x, me.vel.z) > 6,
+      sprint: me ? sprintAmount(Math.hypot(me.vel.x, me.vel.z)) : 0,
+      surge: me ? surgeLevel(me) : 0,
       shakeEnabled: this.settings.cameraShake,
+      vel: me ? me.vel : undefined,
       orbitTarget,
     });
 
     // Atmosphere.
     this.updateExcitement(w, dtReal);
-    this.stadium?.update(dtReal, this.time, this.excitement);
+    this.stadium?.update(dtReal, this.time, this.excitement, this.renderer.camera.position);
     this.effects.update(ctx.dt);
     this.audio.setListener({ x: this.renderer.camera.position.x, z: this.renderer.camera.position.z, yaw: this.camRig.forwardYaw });
     this.audio.updateCrowd(this.excitement, dtReal, this.state !== 'menu');
@@ -620,6 +655,7 @@ export class App {
         now,
       );
     }
+    this.moveDebug?.update(s.humanId >= 0 ? w.players[s.humanId] : undefined, s.online, dtReal);
 
     this.renderer.render();
   }
@@ -730,10 +766,15 @@ export class App {
         case 'bump':
           if (!inMenu && e.speed > 4) this.audio.thud(w.players[e.a]!.pos.x, w.players[e.a]!.pos.z, Math.min(1, e.speed / 9));
           break;
-        case 'dive':
-        case 'dash': {
+        case 'dive': {
           const p = w.players[e.player]!;
           if (!inMenu) this.audio.whoosh(p.pos.x, p.pos.z);
+          break;
+        }
+        case 'surge': {
+          const p = w.players[e.player]!;
+          if (!inMenu) this.audio.surge(p.pos.x, p.pos.z, e.power);
+          this.effects.surgeRing(p.pos.x, p.pos.z, e.power);
           break;
         }
         case 'land': {

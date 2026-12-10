@@ -81,9 +81,15 @@ export function resetForKickoff(w: World, kickoffTeam: TeamId): void {
       p.action = 'none';
       p.actionT = 0;
       p.stance = false;
+      p.dribbling = false;
       p.isGK = false;
       p.noTouch = 0;
-      p.boost = 0;
+      p.surgeT = 0;
+      p.cutT = 0;
+      p.pushT = 0;
+      p.flinchT = 0;
+      p.landT = 0;
+      p.loco = 'idle';
       p.holdTime = 0;
       p.stamina = Math.max(p.stamina, 0.6);
       p.exhausted = false;

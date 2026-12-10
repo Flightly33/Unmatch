@@ -3,7 +3,7 @@
 // (goal-side jockeying, timed tackles), support (find open space), marker, keeper.
 
 import { inBox, wallDistance, type SdfOut } from '../arena';
-import { PLAYER, SHOT } from '../config';
+import { MOVE, SHOT } from '../config';
 import { createRng, rngGauss, rngNext, type RngState } from '../rng';
 import { BTN, type Difficulty, type PlayerInput, type PlayerState, type World } from '../types';
 import { clamp } from '../vec';
@@ -704,7 +704,7 @@ export class AIController {
       const tg = path.goalT;
       const dx = cx - p.pos.x;
       const reach = cy > 1.9 ? 0.55 : 0.85;
-      const canStep = PLAYER.jogSpeed * 0.8 * Math.max(0, tg - 0.15);
+      const canStep = MOVE.jogSpeed * 0.8 * Math.max(0, tg - 0.15);
       const jitter = (rngNext(this.rng) - 0.5) * P.gkJitter;
       if (p.isGK && Math.abs(dx) > reach + canStep * 0.6 && tg < 0.62 + jitter && p.cdDive <= 0) {
         inp.moveX = Math.sign(dx);

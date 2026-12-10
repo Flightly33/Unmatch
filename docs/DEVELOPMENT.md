@@ -48,7 +48,18 @@ Legend: [x] done & tested · [~] partial · [ ] not started
 - [x] HUD (score, clock, possession, stamina, charge ring, crosshair, off-screen ball arrow, hints, name tags)
 
 ### Stage 2: Complete gameplay
-- [x] Standing tackle (also contextual on Shoot), slide tackle, defensive stance, dash, dive
+- [x] Standing tackle (also contextual on Shoot), slide tackle, defensive stance, Surge, dive
+- [x] Movement overhaul: speed-dependent acceleration and braking, arcs, planted cuts, pivoting
+      reversals, Surge (burst with cooldown, trail, sound, HUD meter), close control with the
+      ball, stamina that weakens but never disables sprinting, contact flinches, landing
+      recovery. Animation follows the movement: gait blend space, foot IK, acceleration lean,
+      planted feet in cuts, braced reversals. Camera trails with speed, leads sideways motion
+      and widens the FOV at sprint and Surge. Near a wall or in front of a goal it backs out
+      behind the glass (short of the stands) instead of collapsing into the player, and the
+      goal nets, frame and nearby glass posts fade out of the way. The goal orbit is kept out
+      of the stands. All values live in `MOVE` (`src/sim/config.ts`);
+      `npm run dev` has a movement overlay with live sliders (F8, or `?debug=move`) that is
+      compiled out of production builds. Protocol version 3.
 - [x] Goalkeeper: automatic role in own box, catch/parry, low/mid/high dives, hold/throw/punt
 - [x] Strikes: kick, volley, side volley, header, diving header, bicycle kick (chosen by ball position)
 - [x] Procedural animation for every action (checked on pose contact sheets, side + front)

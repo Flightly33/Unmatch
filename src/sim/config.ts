@@ -36,27 +36,126 @@ export const PLAYER = {
   radius: 0.36,
   height: 1.82,
   bodyRadius: 0.32,
+} as const;
+
+/**
+ * Locomotion: every number that shapes how players move, in one place. Speeds m/s,
+ * accelerations m/s², turn rates rad/s, times s. The client animation and camera read the
+ * same values. It is a plain (mutable) object only so the dev-build movement panel can tune
+ * it live in offline play; online, the server always runs these defaults.
+ */
+export const MOVE = {
+  // ---- Speed caps
+  /** Light stick push (gamepad); keyboard input is always full magnitude. */
   walkSpeed: 2.0,
   jogSpeed: 5.7,
+  /** ~1.46x jog. */
   sprintSpeed: 8.3,
+  /** Carrying the ball is slower. */
   ballJogSpeed: 5.2,
   ballSprintSpeed: 7.4,
+  /** Close-control dribble stance (Stance held with the ball). */
+  dribbleSpeed: 3.3,
+  /** Defensive stance shuffle. */
   stanceSpeed: 4.4,
+  /** Keeper carrying the ball in their hands. */
   holdSpeed: 4.8,
   chargeSpeedMul: 0.62,
-  accel: 24,
-  accelAtTop: 8.5,
-  decel: 28,
-  turnRateLow: 15,
-  turnRateHigh: 4.2,
+  /** Moving backwards / sideways relative to facing, when facing is not the run direction
+   *  (stances, charging a kick). */
+  backpedalMul: 0.72,
+  strafeMul: 0.93,
+
+  // ---- Acceleration: by current speed, lerped through standstill -> jog -> sprint
+  accelStart: 19,
+  accelJog: 9,
+  accelSprint: 3.2,
+  /** Stances turn and accelerate on a dime. */
+  agileAccel: 24,
+  agileTurnRate: 16,
+
+  // ---- Braking with the stick released: firm at low speed, longer from a sprint (momentum)
+  brakeLow: 22,
+  brakeHigh: 14,
+  /** Settling down to a lower cap with the stick still pushed (sprint let go, surge ending). */
+  easeDecel: 6.5,
+
+  // ---- Turning: arcs that widen with speed
+  turnRateLow: 13,
+  turnRateHigh: 4.4,
+  /** Fraction of speed lost per radian of arc, at full sprint. */
+  cornerCost: 0.1,
+  /** Sharp cut: plant the outside foot, shed speed, redirect fast, then push off. */
+  cutMinAngle: 1.35,
+  cutMinSpeed: 3.6,
+  /** Plant length for a 77-degree cut at full sprint; longer for sharper cuts, shorter when
+   *  slower. The body redirects evenly through the plant. */
+  cutTime: 0.22,
+  /** Plant braking at full sprint; scales with speed^1.5, so faster cuts shed a bigger share. */
+  cutBrake: 19,
+  /** Below cut speed, a change of direction past this angle brakes, then steps off anew. */
+  turnaroundAngle: 1.9,
+  /** Full reversal: brake along the old line with the body side-on, then push off back. */
+  pivotMinAngle: 2.6,
+  pivotMinSpeed: 3.2,
+  pivotDecel: 27,
+  pivotExitSpeed: 1.0,
+  /** Extra acceleration for the first strides after a cut or pivot. */
+  pushOffAccel: 9,
+  pushOffTime: 0.28,
   facingTurnRate: 15,
+  /** Facing in the close-control stance follows the camera at this rate. */
+  dribbleFacingRate: 10,
+
+  // ---- Surge: a short burst above sprint speed (blue streaks at the boots)
+  surgeDur: 0.9,
+  /** Added to the sprint cap at full strength. */
+  surgeSpeed: 1.8,
+  surgeBallSpeed: 1.1,
+  surgeAccel: 9,
+  /** Seconds for the burst to reach full drive. */
+  surgeRamp: 0.12,
+  surgeCost: 0.2,
+  /** Measured from activation. */
+  surgeCooldown: 2.2,
+  /** Strength left with an empty stamina bar: weakened, never disabled. */
+  surgeMinStrength: 0.45,
+  surgeTurnMul: 0.7,
+  /** The chase burst after a push-ball. */
+  pushSurgeDur: 0.5,
+  pushSurgeCost: 0.04,
+  pushSurgeStrength: 0.8,
+
+  // ---- Stamina (walking and jogging are free)
+  staminaDrain: 0.15,
+  staminaRegenIdle: 0.16,
+  staminaRegenMove: 0.09,
+  staminaRegenDelay: 0.7,
+  /** Below this, sprint speed and surge strength fade toward their tired floor. */
+  tiredBelow: 0.3,
+  /** Share of the sprint bonus (sprint - jog) left at zero stamina. */
+  tiredSprintKeep: 0.4,
+  staminaRecover: 0.25,
+
+  // ---- Air and landing
   jumpSpeed: 5.0,
   airAccel: 4,
-  staminaDrain: 0.15,
-  staminaRegen: 0.12,
-  staminaRegenDelay: 0.7,
-  staminaRecover: 0.25,
-} as const;
+  landScrub: 0.88,
+  landRecover: 0.2,
+  landSlow: 0.3,
+
+  // ---- Body contact
+  /** Relative closing speed for a full stumble (loses the ball). */
+  bumpStumble: 6.5,
+  /** Relative closing speed for a weight-shift flinch. */
+  bumpFlinch: 2.2,
+  flinchTime: 0.32,
+  flinchSlow: 0.3,
+};
+
+export type MoveTuning = typeof MOVE;
+/** Pristine copy, for the dev panel's reset button. */
+export const MOVE_DEFAULTS: Readonly<MoveTuning> = Object.freeze({ ...MOVE });
 
 /** Possession / dribbling. */
 export const CONTROL = {
@@ -77,6 +176,10 @@ export const CONTROL = {
   dribbleSpring: 14,
   dribbleSpringSprint: 8,
   dribbleMaxAccel: 70,
+  /** Close-control stance: the ball stays tight to the feet. */
+  dribbleLeadClose: 0.4,
+  dribbleSpringClose: 22,
+  dribbleMaxAccelClose: 95,
   /** The carrier loses the ball when it gets this far from their body. */
   loseDistance: 2.0,
   /** Most the dribbled ball may swing around the body per tick when the carrier turns (rad). */
@@ -133,7 +236,6 @@ export const ACTION = {
   tackle: { dur: 0.42, activeStart: 0.05, activeEnd: 0.28, missRecover: 0.22 },
   slide: { dur: 0.72, activeStart: 0.03, activeEnd: 0.6 },
   getup: { dur: 0.48 },
-  dash: { dur: 0.22 },
   dive: { dur: 0.55 },
   gkDive: { dur: 0.62 },
   gkThrow: { dur: 0.45, contact: 0.17 },
@@ -173,8 +275,6 @@ export const SLIDE = {
   playerRadius: 0.62,
   cooldown: 1.4,
 } as const;
-
-export const DASH = { speed: 10, stamina: 0.1, cooldown: 2.2 } as const;
 
 export const GK = {
   catchSpeed: 18.5,

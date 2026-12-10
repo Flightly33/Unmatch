@@ -1,5 +1,5 @@
 // Pooled GPU particles (one Points draw call): turf puffs on kicks and slides, sparks on
-// post hits, confetti for goals.
+// post hits, confetti for goals, blue streaks at the legs during a Surge.
 
 import * as THREE from 'three';
 import { makeSoftDot } from './textures';
@@ -104,6 +104,40 @@ export class Effects {
     for (let k = 0; k < 14; k++) {
       this.c.setRGB(1, 0.95, 0.75);
       this.spawn(x, y, z, (Math.random() - 0.5) * 7, Math.random() * 5, (Math.random() - 0.5) * 7, this.c, 0.06, 0.35 + Math.random() * 0.2, 2, 12);
+    }
+  }
+
+  /**
+   * Surge streak: electric-blue motes shed from a boot. They keep a little of the runner's
+   * velocity and fall behind, drawing a short trail at the legs.
+   */
+  streak(x: number, y: number, z: number, vx: number, vz: number, strength: number): void {
+    const hue = 0.53 + Math.random() * 0.06;
+    this.c.setHSL(hue, 1, 0.55 + Math.random() * 0.25);
+    const j = 0.35;
+    this.spawn(
+      x + (Math.random() - 0.5) * 0.08,
+      y + Math.random() * 0.06,
+      z + (Math.random() - 0.5) * 0.08,
+      vx * 0.18 + (Math.random() - 0.5) * j,
+      0.25 + Math.random() * 0.5,
+      vz * 0.18 + (Math.random() - 0.5) * j,
+      this.c,
+      0.045 + 0.04 * strength * Math.random(),
+      0.22 + Math.random() * 0.14,
+      3.5,
+      -0.4,
+    );
+  }
+
+  /** Surge start: a flat ring of blue sparks bursting out along the turf. */
+  surgeRing(x: number, z: number, strength: number): void {
+    const n = Math.round(14 + 14 * strength);
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI * 2 + Math.random() * 0.2;
+      const sp = 2.2 + Math.random() * 1.6 * strength;
+      this.c.setHSL(0.54 + Math.random() * 0.05, 1, 0.6 + Math.random() * 0.2);
+      this.spawn(x, 0.05, z, Math.cos(a) * sp, 0.3 + Math.random() * 0.4, Math.sin(a) * sp, this.c, 0.05 + Math.random() * 0.03, 0.28 + Math.random() * 0.12, 5, 1);
     }
   }
 

@@ -54,9 +54,9 @@ export const CLIPS = {
     [2, { ...NEUTRAL, thighR: [0.3], shinR: [0.5], spine: [0.12], root: { fwd: 0.2 } }],
   ]),
   pass: clip(true, [
-    [0, { upperArmL: [0.25, 0.6], foreArmL: [0.45], upperArmR: [-0.1, 0.45], foreArmR: [0.4], ...SUPPORT, thighR: [-0.3, 0.1, 0.75], shinR: [0.7], footR: [0.1], spine: [0.08, 0.12], root: { h: -0.04 } }],
-    [1, { upperArmL: [0.2, 0.6], foreArmL: [0.45], upperArmR: [-0.2, 0.45], foreArmR: [0.4], ...SUPPORT, thighR: [0.28, 0.15, 0.85], shinR: [0.22], footR: [0.15], spine: [0.12, -0.06], root: { h: -0.05 } }],
-    [1.5, { ...ARMS_BAL, ...SUPPORT, thighR: [0.5, 0.1, 0.6], shinR: [0.3], footR: [0.1], spine: [0.1, -0.1], root: { h: -0.03 } }],
+    [0, { upperArmL: [0.25, 0.6], foreArmL: [0.45], upperArmR: [-0.1, 0.45], foreArmR: [0.4], ...SUPPORT, thighR: [-0.3, 0.6, 0.7], shinR: [0.75], footR: [0.1], spine: [0.08, 0.12], root: { h: -0.04 } }],
+    [1, { upperArmL: [0.2, 0.6], foreArmL: [0.45], upperArmR: [-0.2, 0.45], foreArmR: [0.4], ...SUPPORT, thighR: [0.38, 0.66, 0.9], shinR: [0.3], footR: [0.15], spine: [0.12, -0.06], root: { h: -0.05 } }],
+    [1.5, { ...ARMS_BAL, ...SUPPORT, thighR: [0.55, 0.35, 0.6], shinR: [0.3], footR: [0.1], spine: [0.1, -0.1], root: { h: -0.03 } }],
     [2, { ...NEUTRAL, thighR: [0.2], shinR: [0.35] }],
   ]),
   lob: clip(true, [

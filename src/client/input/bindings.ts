@@ -34,7 +34,7 @@ export const ACTIONS: Record<ActionName, ActionInfo> = {
   back: { label: 'Move back', help: '', bit: 0 },
   left: { label: 'Move left', help: '', bit: 0 },
   right: { label: 'Move right', help: '', bit: 0 },
-  sprint: { label: 'Sprint', help: 'Hold. Drains stamina; turning is wider at full speed', bit: BTN.SPRINT },
+  sprint: { label: 'Sprint', help: 'Hold. About 1.5x jog speed; drains stamina, and slower with the ball. Sharp turns at full speed plant a foot and cost speed', bit: BTN.SPRINT },
   shoot: {
     label: 'Shoot / tackle',
     help: 'Hold to charge, release to shoot at the crosshair. Hold Pass (right mouse) while charging to curl it: A/D pick the side, otherwise it bends right to left. In the air with the ball beside you: sideways jump kick. Without the ball: volley/header when it arrives, or a standing tackle on a nearby opponent',
@@ -46,12 +46,12 @@ export const ACTIONS: Record<ActionName, ActionInfo> = {
     bit: BTN.PASS,
   },
   lob: { label: 'Lob pass', help: 'Hold and release for a lofted pass over defenders', bit: BTN.LOB },
-  push: { label: 'Push ball', help: 'Knock the ball ahead and burst after it', bit: BTN.PUSH },
+  push: { label: 'Push ball', help: 'Knock the ball ahead and surge after it', bit: BTN.PUSH },
   jump: { label: 'Jump / flick', help: 'Jump for headers. With the ball: flick it up over a defender', bit: BTN.JUMP },
   slide: { label: 'Slide tackle', help: 'Momentum slide. Big reward, long recovery if you miss. With the ball: rainbow flick over your head', bit: BTN.SLIDE },
-  stance: { label: 'Defensive stance', help: 'Hold: lower, quicker side-steps, bigger tackle reach', bit: BTN.STANCE },
+  stance: { label: 'Stance / close control', help: 'Hold. Without the ball: defensive stance, lower and quicker side-steps, bigger tackle reach. With it: close-control dribble, slower and tight to your feet, square to the camera for quick side-steps', bit: BTN.STANCE },
   dive: { label: 'Dive', help: 'Goalkeeper: dive toward the crosshair. Outfield: diving header/block', bit: BTN.DIVE },
-  dash: { label: 'Dash', help: 'Short burst in your move direction (cooldown)', bit: BTN.DASH },
+  dash: { label: 'Surge', help: 'A short burst above sprint speed (costs stamina, then a cooldown; weaker when tired)', bit: BTN.DASH },
   tackle: { label: 'Standing tackle', help: 'Poke the ball off an opponent (also on Shoot when one is close)', bit: BTN.TACKLE },
   ballCam: { label: 'Ball camera', help: 'Toggle camera tracking the ball', bit: 0 },
 };
@@ -65,14 +65,15 @@ export type Bindings = Record<ActionName, string[]>;
 
 /**
  * Simple (default): fewer keys, with context deciding what a key does. C slides, or dives
- * as the keeper; E pushes the ball ahead when you have it and dashes when you don't; Pass
- * tapped passes, held with the ball at your feet lobs. Advanced: every action on its own key.
+ * as the keeper; E pushes the ball ahead and surges after it when you have it, and surges
+ * when you don't; Pass tapped passes, held with the ball at your feet lobs; Q is defensive
+ * stance, or close control with the ball. Advanced: every action on its own key.
  */
 export type ControlScheme = 'simple' | 'advanced';
 
 /** Actions shown (guides, rebinding) in the Simple scheme; the others still work if pressed. */
 export const SIMPLE_ACTIONS: readonly ActionName[] = [
-  'forward', 'back', 'left', 'right', 'sprint', 'shoot', 'pass', 'jump', 'slide', 'push', 'ballCam',
+  'forward', 'back', 'left', 'right', 'sprint', 'shoot', 'pass', 'jump', 'slide', 'push', 'stance', 'ballCam',
 ];
 
 /** Label/help overrides for actions whose meaning widens in the Simple scheme. */
@@ -80,7 +81,8 @@ export const SIMPLE_INFO: Partial<Record<ActionName, { label: string; help: stri
   shoot: { label: 'Shoot / tackle', help: 'Hold to charge, release to shoot at the crosshair. Hold right mouse too to curl it (A/D pick the side). Jump, then shoot a ball beside you for a sideways jump kick. Without the ball: volley, header, or tackle' },
   pass: { label: 'Pass / lob', help: 'Tap to pass toward the crosshair (snaps to a teammate). Hold with the ball at your feet to lob' },
   slide: { label: 'Slide / rainbow', help: 'Slide tackle. With the ball: rainbow flick over your head. As the goalkeeper: dive toward the crosshair' },
-  push: { label: 'Burst', help: 'With the ball: knock it ahead and chase it. Without: a quick dash' },
+  push: { label: 'Surge', help: 'A short burst above sprint speed (stamina, then a cooldown). With the ball: knock it ahead and surge after it' },
+  stance: { label: 'Stance / close control', help: 'Hold. Without the ball: defensive stance. With it: close-control dribble, tight to your feet, quick side-steps' },
 };
 
 export function actionInfo(a: ActionName, scheme: ControlScheme): { label: string; help: string } {
@@ -142,13 +144,14 @@ export function codeLabel(code: string): string {
 export const GAMEPAD = {
   shoot: 7, // RT
   pass: 5, // RB
-  lobOrStance: 4, // LB: lob with the ball, defensive stance without it
+  lobOrStance: 4, // LB: lob with the ball, defensive stance without it (Simple: stance / close control)
+  stance: 10, // L3: stance / close control
   sprint: 6, // LT
   jump: 0, // A / Cross
   slide: 1, // B / Circle
   push: 2, // X / Square
   dive: 3, // Y / Triangle
-  dash: 13, // D-pad down
+  dash: 13, // D-pad down: surge
   tackle: 12, // D-pad up
   ballCam: 11, // R3
   pause: 9, // Start / Options
@@ -162,7 +165,8 @@ export const GAMEPAD_GUIDE_SIMPLE: [string, string][] = [
   ['LT', 'Sprint'],
   ['A / Cross', 'Jump / flick'],
   ['B / Circle', 'Slide tackle / keeper dive · with the ball: rainbow flick'],
-  ['X / Square', 'Burst: push the ball ahead, or dash'],
+  ['X / Square', 'Surge (with the ball: push it ahead and surge after it)'],
+  ['LB or L3', 'Defensive stance · with the ball: close control'],
   ['R3', 'Ball camera'],
   ['Start', 'Pause'],
 ];
@@ -173,12 +177,13 @@ export const GAMEPAD_GUIDE: [string, string][] = [
   ['RT', 'Shoot (hold to charge) / tackle'],
   ['RB', 'Pass (hold for driven pass) · while charging RT: curve'],
   ['LB', 'Lob pass with the ball, defensive stance without it'],
+  ['L3', 'Stance · with the ball: close control'],
   ['LT', 'Sprint'],
   ['A / Cross', 'Jump / flick'],
   ['B / Circle', 'Slide tackle · with the ball: rainbow flick'],
   ['X / Square', 'Push ball'],
   ['Y / Triangle', 'Dive'],
-  ['D-pad down', 'Dash'],
+  ['D-pad down', 'Surge'],
   ['D-pad up', 'Standing tackle'],
   ['R3', 'Ball camera'],
   ['Start', 'Pause'],

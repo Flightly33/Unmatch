@@ -2,7 +2,7 @@
 // ring, player card with stamina, event banners, contextual control hints, name tags,
 // off-screen ball arrow and an optional FPS counter.
 
-import type { PlayerState, World } from '../../sim';
+import { MOVE, type PlayerState, type World } from '../../sim';
 import { BRAND } from '../branding';
 import { codeLabel, type ActionName, type Bindings, type ControlScheme } from '../input/bindings';
 import { formatClock, h, setStyle, setText, show } from './dom';
@@ -49,6 +49,8 @@ export class Hud {
   private readonly cardRole: HTMLElement;
   private readonly stamina: HTMLElement;
   private readonly staminaWrap: HTMLElement;
+  private readonly surgeWrap: HTMLElement;
+  private readonly surgeFill: HTMLElement;
   private readonly hints: HTMLElement;
   private readonly arrow: HTMLElement;
   private readonly tags: HTMLElement;
@@ -96,7 +98,9 @@ export class Hud {
     this.cardRole = h('div', { class: 'role' });
     this.stamina = h('div', { class: 'fill' });
     this.staminaWrap = h('div', { class: 'stamina' }, this.stamina);
-    this.card = h('div', { class: 'card' }, this.cardName, this.cardRole, this.staminaWrap);
+    this.surgeFill = h('div', { class: 'fill' });
+    this.surgeWrap = h('div', { class: 'surge' }, h('span', { class: 'label' }, 'SURGE'), h('div', { class: 'meter' }, this.surgeFill));
+    this.card = h('div', { class: 'card' }, this.cardName, this.cardRole, this.staminaWrap, this.surgeWrap);
     this.hints = h('div', { class: 'hints' });
     this.arrow = h('div', { class: 'ball-arrow' });
     this.tags = h('div', { class: 'tags' });
@@ -157,7 +161,8 @@ export class Hud {
             ['Sprint', k('sprint')],
             ['Jump / flick · in the air: jump kick', k('jump')],
             ['Slide / keeper dive · with ball: rainbow', k('slide')],
-            ['Burst: push the ball, or dash', k('push')],
+            ['Surge · with the ball: push it ahead and surge after it', k('push')],
+            ['Stance · with the ball: close control', k('stance')],
             ['Ball camera', k('ballCam')],
           ]
         : [
@@ -170,9 +175,9 @@ export class Hud {
             ['Jump / flick', k('jump')],
             ['Sprint', k('sprint')],
             ['Slide tackle · with ball: rainbow flick', k('slide')],
-            ['Defensive stance', k('stance')],
+            ['Stance · with the ball: close control', k('stance')],
             ['Dive', k('dive')],
-            ['Dash', k('dash')],
+            ['Surge', k('dash')],
             ['Ball camera', k('ballCam')],
           ];
     this.help.replaceChildren(
@@ -224,17 +229,17 @@ export class Hud {
     const k = (a: ActionName): string => this.key(a);
     const simple = this.scheme === 'simple';
     const padSimple: Record<string, string> = {
-      ball: 'RT shoot (+RB: curve) · RB pass · X burst · A flick · B rainbow',
+      ball: 'RT shoot (+RB: curve) · RB pass · X surge · LB close control · A flick · B rainbow',
       hold: 'RT punt · RB throw',
-      def: 'RT tackle · B slide',
+      def: 'RT tackle · B slide · X surge · LB stance',
       gkdef: 'B dive · RT tackle',
       gk: 'B dive · RT clear · A jump',
       free: 'RT volley / header · RB first-time pass · A jump (+RT: jump kick)',
     };
     const kbSimple: Record<string, string> = {
-      ball: `${k('shoot')} shoot (+${k('pass')}: curve) · ${k('pass')} pass · ${k('push')} burst · ${k('jump')} flick · ${k('slide')} rainbow`,
+      ball: `${k('shoot')} shoot (+${k('pass')}: curve) · ${k('pass')} pass · ${k('push')} surge · ${k('stance')} close control · ${k('jump')} flick · ${k('slide')} rainbow`,
       hold: `${k('shoot')} punt · ${k('pass')} throw`,
-      def: `${k('shoot')} tackle · ${k('slide')} slide`,
+      def: `${k('shoot')} tackle · ${k('slide')} slide · ${k('push')} surge · ${k('stance')} stance`,
       gkdef: `${k('slide')} dive · ${k('shoot')} tackle`,
       gk: `${k('slide')} dive · ${k('shoot')} clear · ${k('jump')} jump`,
       free: `${k('shoot')} volley / header · ${k('pass')} first-time pass · ${k('jump')} jump (+${k('shoot')}: jump kick)`,
@@ -242,15 +247,15 @@ export class Hud {
     const pad: Record<string, string> = {
       ball: 'RT shoot (+RB: curve) · RB pass · LB lob · X push · A flick · B rainbow',
       hold: 'RT punt · RB throw',
-      def: 'RT tackle · B slide · LB stance · D-pad down dash',
+      def: 'RT tackle · B slide · LB stance · D-pad down surge',
       gkdef: 'Y dive · LB stance · RT tackle',
       gk: 'Y dive · RT volley/clear · A jump',
       free: 'RT volley / header · RB first-time pass · A jump',
     };
     const kb: Record<string, string> = {
-      ball: `${k('shoot')} shoot (+${k('pass')}: curve) · ${k('pass')} pass · ${k('lob')} lob · ${k('push')} push · ${k('jump')} flick · ${k('slide')} rainbow`,
+      ball: `${k('shoot')} shoot (+${k('pass')}: curve) · ${k('pass')} pass · ${k('lob')} lob · ${k('push')} push · ${k('stance')} close control · ${k('jump')} flick · ${k('slide')} rainbow`,
       hold: `${k('shoot')} punt · ${k('pass')} throw`,
-      def: `${k('shoot')} tackle · ${k('slide')} slide · ${k('stance')} stance · ${k('dash')} dash`,
+      def: `${k('shoot')} tackle · ${k('slide')} slide · ${k('stance')} stance · ${k('dash')} surge`,
       gkdef: `${k('dive')} dive · ${k('stance')} stance · ${k('shoot')} tackle`,
       gk: `${k('dive')} dive · ${k('shoot')} volley/clear · ${k('jump')} jump`,
       free: `${k('shoot')} volley / header · ${k('pass')} first-time pass · ${k('jump')} jump`,
@@ -292,6 +297,12 @@ export class Hud {
       setText(this.cardRole, me.isGK ? 'GOALKEEPER' : w.ball.owner === me.id ? 'IN POSSESSION' : '');
       setStyle(this.stamina, 'width', `${Math.round(me.stamina * 100)}%`);
       this.staminaWrap.classList.toggle('low', me.exhausted || me.stamina < 0.2);
+      // Surge: fills while cooling down, glows when ready, flares while active.
+      const cool = MOVE.surgeCooldown > 0 ? Math.min(1, Math.max(0, 1 - me.cdSurge / MOVE.surgeCooldown)) : 1;
+      setStyle(this.surgeFill, 'width', `${Math.round(cool * 100)}%`);
+      this.surgeWrap.classList.toggle('ready', me.cdSurge <= 0 && me.surgeT <= 0);
+      this.surgeWrap.classList.toggle('active', me.surgeT > 0);
+      this.surgeWrap.classList.toggle('weak', me.cdSurge <= 0 && me.stamina < MOVE.tiredBelow);
     }
     show(this.card, !!me);
     show(this.practice, f.freeplay);

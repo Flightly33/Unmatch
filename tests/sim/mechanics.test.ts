@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { PLAYER } from '../../src/sim/config';
+import { MOVE } from '../../src/sim/config';
+import { angleDiff } from '../../src/sim/vec';
 import { BTN, type PlayerInput } from '../../src/sim/types';
 import { makeInput, stepWorld } from '../../src/sim/world';
 import { aimAt, giveBall, makeWorld, placePlayer, run, startPlay } from './helpers';
@@ -16,31 +17,166 @@ describe('player locomotion', () => {
     const jog = makeInput();
     jog.moveZ = 1;
     run(w, 36, () => [jog]); // 0.6 s
-    expect(speed(p.vel)).toBeGreaterThan(PLAYER.jogSpeed * 0.95);
+    expect(speed(p.vel)).toBeGreaterThan(MOVE.jogSpeed * 0.95);
     const sprint = { ...jog, buttons: BTN.SPRINT };
     run(w, 90, () => [sprint]); // +1.5 s
-    expect(speed(p.vel)).toBeGreaterThan(PLAYER.sprintSpeed * 0.95);
+    expect(speed(p.vel)).toBeGreaterThan(MOVE.sprintSpeed * 0.95);
     expect(p.stamina).toBeLessThan(1);
   });
 
-  it('turns slower at sprint speed than at jog speed', () => {
-    const turnTime = (sprinting: boolean): number => {
+  it('a 90-degree cut takes longer and sheds more speed at sprint than at jog', () => {
+    const cut = (sprinting: boolean): { ticks: number; keep: number } => {
       const w = makeWorld(1, 0, { mode: 'freeplay' });
       const p = w.players[0]!;
       placePlayer(p, -8, -12);
+      w.ball.pos.x = 12;
       const fwd = makeInput();
       fwd.moveZ = 1;
       fwd.buttons = sprinting ? BTN.SPRINT : 0;
       run(w, 120, () => [fwd]);
+      const entry = speed(p.vel);
       const right = { ...fwd, moveZ: 0, moveX: 1 };
       let t = 0;
+      let low = entry;
       while (Math.atan2(p.vel.x, p.vel.z) < Math.PI / 2 - 0.05 && t < 200) {
         stepWorld(w, [right]);
+        if (t === 0) expect(p.cutT).toBeGreaterThan(0); // a planted cut, not an arc
+        low = Math.min(low, speed(p.vel));
         t++;
       }
-      return t;
+      return { ticks: t, keep: low / entry };
     };
-    expect(turnTime(true)).toBeGreaterThan(turnTime(false) * 1.5);
+    const jog = cut(false);
+    const sprint = cut(true);
+    expect(sprint.ticks).toBeGreaterThan(jog.ticks * 1.3);
+    expect(sprint.keep).toBeLessThan(0.85); // brief momentum loss in the plant
+    expect(sprint.keep).toBeGreaterThan(0.5);
+  });
+
+  it('a 45-degree change at sprint is a smooth arc that keeps most of the speed', () => {
+    const w = makeWorld(1, 0, { mode: 'freeplay' });
+    const p = w.players[0]!;
+    placePlayer(p, -8, -12);
+    w.ball.pos.x = 12;
+    const fwd = { ...makeInput(), moveZ: 1, buttons: BTN.SPRINT };
+    run(w, 120, () => [fwd]);
+    const entry = speed(p.vel);
+    const diag = { ...fwd, moveX: Math.SQRT1_2, moveZ: Math.SQRT1_2 };
+    let low = entry;
+    for (let i = 0; i < 30; i++) {
+      stepWorld(w, [diag]);
+      expect(p.cutT).toBe(0);
+      low = Math.min(low, speed(p.vel));
+    }
+    expect(low / entry).toBeGreaterThan(0.9);
+    expect(Math.atan2(p.vel.x, p.vel.z)).toBeCloseTo(Math.PI / 4, 1);
+  });
+
+  it('releasing the stick brakes over a few steps instead of stopping dead', () => {
+    const w = makeWorld(1, 0, { mode: 'freeplay' });
+    const p = w.players[0]!;
+    placePlayer(p, 0, -14);
+    w.ball.pos.x = 12;
+    const fwd = { ...makeInput(), moveZ: 1, buttons: BTN.SPRINT };
+    run(w, 120, () => [fwd]);
+    const z0 = p.pos.z;
+    let ticks = 0;
+    while (speed(p.vel) > 0.05 && ticks < 120) {
+      stepWorld(w, [makeInput()]);
+      if (ticks === 2) expect(p.loco).toBe('brake');
+      ticks++;
+    }
+    const stopTime = ticks / 60;
+    expect(stopTime).toBeGreaterThan(0.35);
+    expect(stopTime).toBeLessThan(0.7);
+    expect(p.pos.z - z0).toBeGreaterThan(1.2);
+    expect(p.pos.z - z0).toBeLessThan(3);
+  });
+
+  it('a full reversal at sprint brakes along the line with the body side-on, then pushes off', () => {
+    const w = makeWorld(1, 0, { mode: 'freeplay' });
+    const p = w.players[0]!;
+    placePlayer(p, 0, -14);
+    w.ball.pos.x = 12;
+    const fwd = { ...makeInput(), moveZ: 1, buttons: BTN.SPRINT };
+    run(w, 120, () => [fwd]);
+    const back = { ...fwd, moveZ: -1 };
+    stepWorld(w, [back]);
+    expect(p.loco).toBe('pivot');
+    let sawSideOn = false;
+    let ticks = 1;
+    while (p.vel.z > 0 && ticks < 60) {
+      stepWorld(w, [back]);
+      expect(Math.abs(p.vel.x)).toBeLessThan(0.01); // braking along the old line, no swerve
+      const facing = Math.abs(angleDiff(0, p.yaw));
+      if (facing > 1.2 && facing < 2.0) sawSideOn = true;
+      ticks++;
+    }
+    expect(sawSideOn).toBe(true);
+    expect(ticks / 60).toBeGreaterThan(0.2); // not instant
+    expect(ticks / 60).toBeLessThan(0.45);
+    expect(p.pushT).toBeGreaterThan(0); // push-off into the new direction
+    run(w, 30, () => [back]);
+    expect(p.vel.z).toBeLessThan(-4);
+  });
+
+  it('has no diagonal speed bonus', () => {
+    const top = (mx: number, mz: number): number => {
+      const w = makeWorld(1, 0, { mode: 'freeplay' });
+      const p = w.players[0]!;
+      placePlayer(p, 0, 0);
+      w.ball.pos.x = 12;
+      run(w, 90, () => [{ ...makeInput(), moveX: mx, moveZ: mz }]);
+      return speed(p.vel);
+    };
+    expect(top(1, 1)).toBeCloseTo(top(0, 1), 3);
+  });
+
+  it('surge bursts above sprint speed smoothly, then settles back', () => {
+    const w = makeWorld(1, 0, { mode: 'freeplay' });
+    const p = w.players[0]!;
+    placePlayer(p, 0, -18);
+    w.ball.pos.x = 12;
+    const fwd = { ...makeInput(), moveZ: 1, buttons: BTN.SPRINT };
+    run(w, 100, () => [fwd]);
+    const before = speed(p.vel);
+    stepWorld(w, [{ ...fwd, buttons: BTN.SPRINT | BTN.DASH }]);
+    expect(p.surgeT).toBeGreaterThan(0);
+    let peak = 0;
+    let prev = speed(p.vel);
+    for (let i = 0; i < 50; i++) {
+      stepWorld(w, [fwd]);
+      const s = speed(p.vel);
+      expect(s - prev).toBeLessThan(0.5); // no teleport: at most ~30 m/s² in a tick
+      prev = s;
+      peak = Math.max(peak, s);
+    }
+    expect(peak).toBeGreaterThan(before + 1.2);
+    run(w, 60, () => [fwd]);
+    expect(speed(p.vel)).toBeLessThan(MOVE.sprintSpeed + 0.05);
+    // Cooldown: an immediate second press does nothing.
+    const stamina = p.stamina;
+    stepWorld(w, [{ ...fwd, buttons: BTN.SPRINT | BTN.DASH }]);
+    expect(p.surgeT).toBe(0);
+    expect(p.stamina).toBeLessThanOrEqual(stamina);
+  });
+
+  it('low stamina weakens sprint and surge but never disables them', () => {
+    const w = makeWorld(1, 0, { mode: 'freeplay' });
+    const p = w.players[0]!;
+    placePlayer(p, 0, -18);
+    w.ball.pos.x = 12;
+    p.stamina = 0;
+    p.exhausted = true;
+    const fwd = { ...makeInput(), moveZ: 1, buttons: BTN.SPRINT };
+    run(w, 120, () => [fwd]);
+    const tired = speed(p.vel);
+    expect(tired).toBeGreaterThan(MOVE.jogSpeed + 0.5);
+    expect(tired).toBeLessThan(MOVE.sprintSpeed - 1);
+    stepWorld(w, [{ ...fwd, buttons: BTN.SPRINT | BTN.DASH }]);
+    expect(p.surgeT).toBeGreaterThan(0);
+    expect(p.surgePow).toBeGreaterThanOrEqual(MOVE.surgeMinStrength - 1e-6);
+    expect(p.surgePow).toBeLessThan(0.6);
   });
 
   it('sprinting drains stamina until exhausted, then recovers', () => {

@@ -1,8 +1,11 @@
-// Player locomotion: analog speed, acceleration that tapers near top speed, turn rate that
-// shrinks with speed (momentum), plant-and-reverse braking, stamina-limited sprint, jumping.
+// Player locomotion, one unified controller for every player (human, bot, network): velocity
+// with speed-dependent acceleration and braking, arcs that widen with speed, sharp cuts with a
+// planted foot, full reversals that brake along the old line before pushing off, a stamina-
+// weighted sprint, the Surge burst, close-control and defensive stances, flinches, landings.
+// All tuning lives in config.ts (MOVE). Deterministic: the server and every client run it.
 
-import { constrainPlayer, inBox, ownGoalZ } from './arena';
-import { GRAVITY, PLAYER } from './config';
+import { constrainPlayer, inBox, ownGoalZ, wallDistance, type SdfOut } from './arena';
+import { GRAVITY, MOVE, PLAYER } from './config';
 import { BTN, type PlayerInput, type PlayerState, type RosterEntry, type World } from './types';
 import { angleDiff, clamp, lerp, turnToward, v3, yawOf } from './vec';
 
@@ -23,7 +26,21 @@ export function createPlayer(id: number, entry: RosterEntry, slot: number): Play
     sprintIdle: 10,
     sprinting: false,
     stance: false,
+    dribbling: false,
     isGK: false,
+    loco: 'idle',
+    cutT: 0,
+    cutSide: 1,
+    cutK: 0,
+    pushT: 0,
+    surgeT: 0,
+    surgeDur: 0,
+    surgePow: 0,
+    cdSurge: 0,
+    flinchT: 0,
+    flinchX: 0,
+    flinchZ: 0,
+    landT: 0,
     action: 'none',
     actionT: 0,
     actionDur: 0,
@@ -43,13 +60,11 @@ export function createPlayer(id: number, entry: RosterEntry, slot: number): Play
     chargeKind: 'none',
     curl: 0,
     cdSlide: 0,
-    cdDash: 0,
     cdTackle: 0,
     cdDive: 0,
     cdPush: 0,
     cdJump: 0,
     noTouch: 0,
-    boost: 0,
     holdTime: 0,
     prevButtons: 0,
     stats: {
@@ -74,7 +89,7 @@ export const speedXZ = (p: PlayerState): number => Math.sqrt(p.vel.x * p.vel.x +
 /** Actions whose velocity is fully scripted by the action system. */
 export function isScripted(p: PlayerState): boolean {
   const a = p.action;
-  return a === 'slide' || a === 'dash' || a === 'dive' || a === 'gkDive' || a === 'knockdown' || a === 'getup';
+  return a === 'slide' || a === 'dive' || a === 'gkDive' || a === 'knockdown' || a === 'getup';
 }
 
 /** Actions that prevent controlling the ball. */
@@ -98,7 +113,57 @@ export function cannotControl(p: PlayerState): boolean {
 const isKickAction = (a: string): boolean =>
   a === 'shoot' || a === 'pass' || a === 'lob' || a === 'flick' || a === 'gkThrow' || a === 'gkPunt';
 
+const sdf: SdfOut = { nx: 0, nz: 0 };
+
+const sstep = (a: number, b: number, x: number): number => {
+  const t = clamp((x - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+
+/** Acceleration available at the current speed: explosive first steps, hard-won top speed. */
+export function accelAt(s: number): number {
+  const M = MOVE;
+  if (s <= M.jogSpeed) return lerp(M.accelStart, M.accelJog, s / M.jogSpeed);
+  return lerp(M.accelJog, M.accelSprint, clamp((s - M.jogSpeed) / (M.sprintSpeed - M.jogSpeed), 0, 1));
+}
+
+/** Braking with the stick released: firm when slow, longer from a sprint. */
+export function brakeAt(s: number): number {
+  return lerp(MOVE.brakeLow, MOVE.brakeHigh, clamp(s / MOVE.sprintSpeed, 0, 1));
+}
+
+/** 0..1 tiredness scale: 1 = fresh, fading below `tiredBelow` stamina. */
+export function freshness(p: PlayerState): number {
+  return clamp(p.stamina / MOVE.tiredBelow, 0, 1);
+}
+
+/** Current surge drive (0..1): ramps in fast, holds, eases out. */
+export function surgeLevel(p: PlayerState): number {
+  if (p.surgeT <= 0 || p.surgeDur <= 0) return 0;
+  const t = p.surgeDur - p.surgeT;
+  const tail = Math.min(0.35, p.surgeDur * 0.45);
+  return p.surgePow * sstep(0, MOVE.surgeRamp, t) * (1 - sstep(p.surgeDur - tail, p.surgeDur, t));
+}
+
+/** Start a surge burst. Weaker with low stamina, never refused for it. */
+export function beginSurge(w: World, p: PlayerState, dur: number, strength: number, cost: number): void {
+  const fresh = clamp(p.stamina / Math.max(cost, MOVE.tiredBelow), 0, 1);
+  p.surgePow = strength * lerp(MOVE.surgeMinStrength, 1, fresh);
+  p.surgeT = dur;
+  p.surgeDur = dur;
+  p.stamina = Math.max(0, p.stamina - cost);
+  p.sprintIdle = 0;
+  w.events.push({ type: 'surge', player: p.id, power: p.surgePow });
+}
+
+/** Speed factor for moving off the facing direction (stances, aiming): backpedal is slowest. */
+function directionFactor(p: PlayerState, wx: number, wz: number): number {
+  const c = wx * Math.sin(p.yaw) + wz * Math.cos(p.yaw);
+  return c >= 0 ? lerp(MOVE.strafeMul, 1, c) : lerp(MOVE.strafeMul, MOVE.backpedalMul, -c);
+}
+
 export function updateLocomotion(w: World, p: PlayerState, inp: PlayerInput, dt: number, frozen: boolean): void {
+  const M = MOVE;
   const ball = w.ball;
   const hasBall = ball.owner === p.id;
   const holding = hasBall && ball.held;
@@ -136,82 +201,182 @@ export function updateLocomotion(w: World, p: PlayerState, inp: PlayerInput, dt:
     speedCap = 4;
   }
 
+  p.pushT = Math.max(0, p.pushT - dt);
+  p.flinchT = Math.max(0, p.flinchT - dt);
+  p.landT = Math.max(0, p.landT - dt);
+  if (p.surgeT > 0) p.surgeT = Math.max(0, p.surgeT - dt);
+  if (scripted || frozen) p.surgeT = 0;
+  const surge = surgeLevel(p);
+
   let s = Math.sqrt(p.vel.x * p.vel.x + p.vel.z * p.vel.z);
   p.sprinting = false;
+  const agile = p.stance || p.dribbling;
 
   if (!scripted && p.onGround) {
-    const sprintHeld = (inp.buttons & BTN.SPRINT) !== 0;
-    const canSprint =
-      sprintHeld && mag > 0.3 && !p.exhausted && !p.stance && p.chargeKind === 'none' && !holding && control >= 0.8;
-    let maxSpd: number;
-    if (p.stance) maxSpd = PLAYER.stanceSpeed;
-    else if (holding) maxSpd = PLAYER.holdSpeed;
-    else if (canSprint) maxSpd = hasBall ? PLAYER.ballSprintSpeed : PLAYER.sprintSpeed;
-    else maxSpd = hasBall ? PLAYER.ballJogSpeed : PLAYER.jogSpeed;
-    if (p.chargeKind !== 'none') maxSpd *= PLAYER.chargeSpeedMul;
-    maxSpd += p.boost;
-    const target = Math.min(maxSpd * mag, speedCap);
+    // A surge with the stick at rest bursts straight ahead.
+    if (surge > 0 && mag < 0.05) {
+      mx = s > 0.5 ? p.vel.x / s : Math.sin(p.yaw);
+      mz = s > 0.5 ? p.vel.z / s : Math.cos(p.yaw);
+      mag = 1;
+    }
+    const sprintHeld = (inp.buttons & BTN.SPRINT) !== 0 || surge > 0;
+    const canSprint = sprintHeld && mag > 0.3 && !agile && p.chargeKind === 'none' && !holding && control >= 0.8;
+    let cap: number;
+    if (p.dribbling) cap = M.dribbleSpeed;
+    else if (p.stance) cap = M.stanceSpeed;
+    else if (holding) cap = M.holdSpeed;
+    else {
+      const jog = hasBall ? M.ballJogSpeed : M.jogSpeed;
+      cap = jog;
+      if (canSprint) {
+        const top = hasBall ? M.ballSprintSpeed : M.sprintSpeed;
+        cap = jog + (top - jog) * lerp(M.tiredSprintKeep, 1, freshness(p));
+        if (surge > 0) cap += (hasBall ? M.surgeBallSpeed : M.surgeSpeed) * surge;
+      }
+    }
+    if (p.chargeKind !== 'none') cap *= M.chargeSpeedMul;
+    const decoupled = agile || p.chargeKind !== 'none';
+    if (decoupled && mag > 0.05) cap *= directionFactor(p, mx / mag, mz / mag);
+    if (p.flinchT > 0) cap *= 1 - M.flinchSlow * (p.flinchT / M.flinchTime);
+    if (p.landT > 0) cap *= 1 - M.landSlow * (p.landT / M.landRecover);
+    const target = Math.min(cap * mag, speedCap);
+    const sn = clamp(s / M.sprintSpeed, 0, 1);
 
     let dx = s > 1e-4 ? p.vel.x / s : Math.sin(p.yaw);
     let dz = s > 1e-4 ? p.vel.z / s : Math.cos(p.yaw);
 
     if (mag < 0.05) {
-      s = Math.max(0, s - PLAYER.decel * dt * (0.5 + 0.5 * control));
+      // Stick released: brake over a few natural steps instead of stopping dead.
+      p.cutT = 0;
+      s = Math.max(0, s - (agile ? M.agileAccel : brakeAt(s)) * dt * (0.5 + 0.5 * control));
+      p.loco = s > 0.6 ? 'brake' : 'idle';
     } else {
       const wx = mx / mag;
       const wz = mz / mag;
-      if (s < 0.4) {
+      if (s < 0.4 && p.loco !== 'pivot') {
+        // From (nearly) standing: step straight off in the new direction.
         dx = wx;
         dz = wz;
-        s = Math.min(target, s + PLAYER.accel * control * dt);
+        p.cutT = 0;
+        s = Math.min(target, s + (agile ? M.agileAccel : accelAt(s)) * control * dt);
+        p.loco = 'move';
       } else {
         const cur = Math.atan2(dx, dz);
-        const want = Math.atan2(wx, wz);
-        const diff = angleDiff(cur, want);
-        const sn = clamp(s / PLAYER.sprintSpeed, 0, 1);
-        let turnRate = lerp(PLAYER.turnRateLow, PLAYER.turnRateHigh, sn * sn) * (0.3 + 0.7 * control);
-        if (p.stance) turnRate = PLAYER.turnRateLow;
-        let ny: number;
-        if (Math.abs(diff) > 2.2 && s > 3.2 && !p.stance) {
-          // Plant and reverse: brake hard, rotate slowly.
-          s = Math.max(0, s - PLAYER.decel * 1.15 * dt);
-          ny = cur + Math.sign(diff) * Math.min(Math.abs(diff), turnRate * 0.35 * dt);
-        } else {
-          const step = Math.min(Math.abs(diff), turnRate * dt);
-          ny = cur + Math.sign(diff) * step;
-          s -= s * step * 0.1; // cornering costs a little speed
-          if (s < target) {
-            const acc = lerp(PLAYER.accel, PLAYER.accelAtTop, sn) * control;
-            s = Math.min(target, s + acc * dt);
-          } else {
-            s = Math.max(target, s - PLAYER.decel * dt * (0.4 + 0.6 * control));
+        let diff = angleDiff(cur, Math.atan2(wx, wz));
+        const ad = Math.abs(diff);
+        // Next to a wall, never swing the run through it: the wall would cancel the turn
+        // every tick and the player would slide along it the wrong way.
+        if (ad > 0.5 && wallDistance(w.arena, p.pos.x, p.pos.z, sdf) < PLAYER.radius + 0.08) {
+          const mid = cur + Math.sign(diff) * Math.min(ad * 0.5, Math.PI / 2);
+          const into = Math.sin(mid) * sdf.nx + Math.cos(mid) * sdf.nz;
+          const wantInto = wx * sdf.nx + wz * sdf.nz;
+          if (into > 0.15 && wantInto < into) diff = diff - Math.sign(diff) * Math.PI * 2;
+        }
+        if (p.loco === 'pivot' && ad < 1.6) p.loco = 'move'; // changed their mind mid-pivot
+        const steady = control >= 0.8 && p.chargeKind === 'none';
+        if (p.loco !== 'pivot' && p.cutT <= 0 && !agile && steady) {
+          if (ad >= M.pivotMinAngle && s >= M.pivotMinSpeed) {
+            p.loco = 'pivot';
+            p.cutSide = diff > 0 ? 1 : -1;
+          } else if (ad >= M.cutMinAngle && s >= M.cutMinSpeed) {
+            const k = clamp((ad - M.cutMinAngle) / (M.pivotMinAngle - M.cutMinAngle), 0, 1);
+            p.cutK = k;
+            p.cutSide = diff > 0 ? 1 : -1;
+            p.cutT = M.cutTime * (0.4 + 0.6 * sn * Math.sqrt(sn)) * (0.8 + 0.4 * k);
           }
         }
-        dx = Math.sin(ny);
-        dz = Math.cos(ny);
+        if (p.loco === 'pivot') {
+          // Full reversal: brake hard along the old line (body turning side-on), then push off.
+          s = Math.max(0, s - M.pivotDecel * dt);
+          if (s <= M.pivotExitSpeed) {
+            dx = wx;
+            dz = wz;
+            s = 0.5;
+            p.loco = 'move';
+            p.pushT = M.pushOffTime;
+          }
+        } else if (p.cutT > 0) {
+          // Sharp cut: the planted foot redirects the body through the plant while it sheds
+          // speed; quicker from a jog than from a sprint.
+          const step = Math.abs(diff) * Math.min(1, dt / p.cutT);
+          p.cutT = Math.max(0, p.cutT - dt);
+          const ny = cur + Math.sign(diff) * step;
+          dx = Math.sin(ny);
+          dz = Math.cos(ny);
+          s = Math.max(0.5, s - M.cutBrake * sn * Math.sqrt(sn) * (0.7 + 0.6 * p.cutK) * dt);
+          if (p.cutT <= 0) p.pushT = M.pushOffTime;
+          p.loco = 'move';
+        } else if (ad >= M.turnaroundAngle && (agile || (steady && s < M.cutMinSpeed))) {
+          // Turning round from a jog or a stance: stop along the line, then step off the new way.
+          s = Math.max(0, s - (agile ? M.agileAccel : brakeAt(s)) * 1.2 * dt);
+          p.loco = 'move';
+        } else {
+          // Arc: turn rate shrinks with speed; small corrections are almost immediate.
+          const add = Math.abs(diff);
+          let rate = agile ? M.agileTurnRate : lerp(M.turnRateLow, M.turnRateHigh, sn * sn) * (0.3 + 0.7 * control);
+          if (add < 0.5) rate *= 1.3;
+          if (surge > 0) rate *= lerp(1, M.surgeTurnMul, surge);
+          const step = Math.min(add, rate * dt);
+          const ny = cur + Math.sign(diff) * step;
+          if (!agile) s -= s * step * M.cornerCost * sn;
+          const left = add - step;
+          if (s < target) {
+            let acc = (agile ? M.agileAccel : accelAt(s)) * control;
+            // Still swinging round: part of the push goes into the turn.
+            acc *= clamp(Math.cos(left), 0.3, 1);
+            if (p.pushT > 0) acc += M.pushOffAccel * (p.pushT / M.pushOffTime);
+            if (surge > 0) acc += M.surgeAccel * surge;
+            s = Math.min(target, s + acc * dt);
+          } else if (s > target) {
+            // Above the cap: settle smoothly when the stick is still pushed (sprint let go,
+            // surge ending), brake when easing off the stick or dropping into a stance.
+            const ease = agile ? 0 : clamp((mag - 0.5) / 0.45, 0, 1);
+            const dec = lerp(agile ? M.agileAccel : brakeAt(s), M.easeDecel, ease);
+            s = Math.max(target, s - dec * dt * (0.4 + 0.6 * control));
+          }
+          dx = Math.sin(ny);
+          dz = Math.cos(ny);
+          p.loco = 'move';
+        }
       }
     }
     p.vel.x = dx * s;
     p.vel.z = dz * s;
-    p.sprinting = canSprint && s > PLAYER.jogSpeed * 0.85;
-  } else if (!scripted && !p.onGround && mag > 0.05) {
-    // Limited air control.
-    const tx = (mx / mag) * Math.max(s, PLAYER.jogSpeed * mag);
-    const tz = (mz / mag) * Math.max(s, PLAYER.jogSpeed * mag);
-    const k = PLAYER.airAccel * dt;
-    p.vel.x += clamp(tx - p.vel.x, -k, k);
-    p.vel.z += clamp(tz - p.vel.z, -k, k);
+    p.sprinting = canSprint && s > M.jogSpeed * 0.85;
+  } else {
+    p.cutT = 0;
+    if (p.loco === 'pivot' || p.loco === 'brake') p.loco = 'move';
+    if (!scripted && !p.onGround && mag > 0.05) {
+      // Limited air control.
+      const tx = (mx / mag) * Math.max(s, M.jogSpeed * mag);
+      const tz = (mz / mag) * Math.max(s, M.jogSpeed * mag);
+      const k = M.airAccel * dt;
+      p.vel.x += clamp(tx - p.vel.x, -k, k);
+      p.vel.z += clamp(tz - p.vel.z, -k, k);
+    }
   }
 
   // Facing.
   if (!scripted && a !== 'strike' && a !== 'tackle' && a !== 'celebrate') {
     let want = p.yaw;
+    let rate = M.facingTurnRate;
     const aiming = p.chargeKind !== 'none' || (isKickAction(a) && p.actionT < p.contactT);
     const sp = Math.sqrt(p.vel.x * p.vel.x + p.vel.z * p.vel.z);
-    if (aiming && Math.abs(inp.aimDX) + Math.abs(inp.aimDZ) > 0.05) {
+    const aimOk = Math.abs(inp.aimDX) + Math.abs(inp.aimDZ) > 0.05;
+    if (aiming && aimOk) {
       want = yawOf(inp.aimDX, inp.aimDZ);
     } else if (p.stance) {
       want = yawOf(ball.pos.x - p.pos.x, ball.pos.z - p.pos.z);
+    } else if (p.dribbling && aimOk) {
+      // Close control: square to the camera, so A/D step sideways with the ball.
+      want = yawOf(inp.aimDX, inp.aimDZ);
+      rate = M.dribbleFacingRate;
+    } else if (p.loco === 'pivot' && sp > 0.3) {
+      // Side-on while braking, hips already turning toward the new direction.
+      const vy = yawOf(p.vel.x, p.vel.z);
+      const iy = mag > 0.05 ? yawOf(mx, mz) : vy;
+      want = vy + clamp(angleDiff(vy, iy), -1.75, 1.75);
+      rate = 10;
     } else if (sp > 0.6) {
       want = yawOf(p.vel.x, p.vel.z);
     } else if (mag > 0.1) {
@@ -219,7 +384,7 @@ export function updateLocomotion(w: World, p: PlayerState, inp: PlayerInput, dt:
     } else if (frozen || p.isGK) {
       want = yawOf(ball.pos.x - p.pos.x, ball.pos.z - p.pos.z);
     }
-    p.yaw = turnToward(p.yaw, want, PLAYER.facingTurnRate * dt);
+    p.yaw = turnToward(p.yaw, want, rate * dt);
   }
 
   // Vertical motion.
@@ -232,8 +397,9 @@ export function updateLocomotion(w: World, p: PlayerState, inp: PlayerInput, dt:
       if (p.vel.y < -2) w.events.push({ type: 'land', player: p.id, speed: -p.vel.y });
       p.onGround = true;
       if (!scripted) {
-        p.vel.x *= 0.88;
-        p.vel.z *= 0.88;
+        p.vel.x *= M.landScrub;
+        p.vel.z *= M.landScrub;
+        p.landT = M.landRecover * clamp(-p.vel.y / 6, 0.25, 1);
       }
     }
     p.pos.y = 0;
@@ -243,22 +409,24 @@ export function updateLocomotion(w: World, p: PlayerState, inp: PlayerInput, dt:
   constrainPlayer(p.pos, p.vel, w.arena);
   if (holding) keepInBox(w, p);
 
-  // Stamina.
+  // Stamina: sprinting (and surging) drains it; walking and jogging are free.
   if (p.sprinting) {
-    p.stamina -= PLAYER.staminaDrain * dt;
+    p.stamina -= M.staminaDrain * dt;
     p.sprintIdle = 0;
   } else {
     p.sprintIdle += dt;
-    if (p.sprintIdle > PLAYER.staminaRegenDelay) p.stamina += PLAYER.staminaRegen * dt;
+    if (p.sprintIdle > M.staminaRegenDelay) {
+      const sp = Math.sqrt(p.vel.x * p.vel.x + p.vel.z * p.vel.z);
+      p.stamina += lerp(M.staminaRegenIdle, M.staminaRegenMove, clamp(sp / M.jogSpeed, 0, 1)) * dt;
+    }
   }
   if (p.stamina <= 0) {
     p.stamina = 0;
     p.exhausted = true;
-  } else if (p.exhausted && p.stamina > PLAYER.staminaRecover) {
+  } else if (p.exhausted && p.stamina > M.staminaRecover) {
     p.exhausted = false;
   }
   if (p.stamina > 1) p.stamina = 1;
-  p.boost = Math.max(0, p.boost - 3 * dt);
 }
 
 /** A goalkeeper holding the ball can't leave the box. */

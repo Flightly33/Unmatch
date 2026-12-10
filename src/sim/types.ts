@@ -50,7 +50,6 @@ export type ActionKind =
   | 'tackle'
   | 'slide'
   | 'getup'
-  | 'dash'
   | 'dive'
   | 'gkDive'
   | 'gkThrow'
@@ -58,6 +57,12 @@ export type ActionKind =
   | 'stumble'
   | 'knockdown'
   | 'celebrate';
+
+/**
+ * Locomotion phase, for animation and debugging: `brake` = stick released while moving,
+ * `pivot` = braking along the old line before a full reversal. Cuts show as `cutT > 0`.
+ */
+export type LocoPhase = 'idle' | 'move' | 'brake' | 'pivot';
 
 export type StrikeType = 'kick' | 'volley' | 'sideVolley' | 'jumpKick' | 'header' | 'divingHeader' | 'bicycle' | 'whiff';
 export type StrikeIntent = 'shot' | 'pass';
@@ -110,8 +115,30 @@ export interface PlayerState {
   exhausted: boolean;
   sprintIdle: number;
   sprinting: boolean;
+  /** Defensive stance (Stance held without the ball). */
   stance: boolean;
+  /** Close-control dribble stance (Stance held with the ball at your feet). */
+  dribbling: boolean;
   isGK: boolean;
+
+  loco: LocoPhase;
+  /** Sharp cut: seconds of foot plant left, its side (+1 = turning left) and severity 0..1. */
+  cutT: number;
+  cutSide: number;
+  cutK: number;
+  /** Seconds of extra push-off acceleration left after a cut or pivot. */
+  pushT: number;
+  /** Surge burst: seconds left, its total length, strength 0..1, and cooldown. */
+  surgeT: number;
+  surgeDur: number;
+  surgePow: number;
+  cdSurge: number;
+  /** Body-contact flinch: seconds left and the shove direction (unit, world XZ). */
+  flinchT: number;
+  flinchX: number;
+  flinchZ: number;
+  /** Landing recovery seconds left. */
+  landT: number;
 
   action: ActionKind;
   actionT: number;
@@ -137,14 +164,11 @@ export interface PlayerState {
   curl: number;
 
   cdSlide: number;
-  cdDash: number;
   cdTackle: number;
   cdDive: number;
   cdPush: number;
   cdJump: number;
   noTouch: number;
-  /** Short burst of extra speed (after a push-ball). */
-  boost: number;
   holdTime: number;
 
   prevButtons: number;
@@ -235,7 +259,7 @@ export type SimEvent =
   | { type: 'land'; player: number; speed: number }
   | { type: 'bump'; a: number; b: number; speed: number }
   | { type: 'gkRole'; player: number; on: boolean }
-  | { type: 'dash'; player: number }
+  | { type: 'surge'; player: number; power: number }
   | { type: 'dive'; player: number }
   | { type: 'whiff'; player: number }
   | { type: 'netHit'; goal: TeamId; x: number; y: number; z: number; speed: number };

@@ -3,7 +3,7 @@
 
 import { ownGoalZ } from './arena';
 import { setRollingSpin } from './ball';
-import { ACTION, BALL, DASH, GK, PASS, SHOT, SLIDE, TACKLE } from './config';
+import { ACTION, BALL, GK, MOVE, PASS, SHOT, SLIDE, TACKLE } from './config';
 import { BallPath, predictBall } from './predict';
 import {
   aimTarget,
@@ -16,7 +16,7 @@ import {
   shotVelocity,
   throwVelocity,
 } from './kick';
-import { speedXZ } from './player';
+import { beginSurge, speedXZ } from './player';
 import { registerTouch, releaseBall } from './possession';
 import { resolveStrike, startStrike } from './strike';
 import { BTN, type ActionKind, type PlayerInput, type PlayerState, type World } from './types';
@@ -133,16 +133,13 @@ function startSlide(w: World, p: PlayerState, inp: PlayerInput): void {
   w.events.push({ type: 'slide', player: p.id });
 }
 
-function startDash(w: World, p: PlayerState, inp: PlayerInput): void {
-  if (p.cdDash > 0 || !p.onGround || p.stamina < DASH.stamina) return;
-  const d = moveDir(p, inp);
-  startAction(p, 'dash', ACTION.dash.dur);
-  p.actionDirX = d.x;
-  p.actionDirZ = d.z;
-  p.actionPower = Math.max(speedXZ(p), DASH.speed);
-  p.stamina -= DASH.stamina;
-  p.cdDash = DASH.cooldown;
-  w.events.push({ type: 'dash', player: p.id });
+/** Surge: a short burst above sprint speed. Smooth acceleration, no teleport. */
+function startSurge(w: World, p: PlayerState): void {
+  if (p.cdSurge > 0 || !p.onGround) return;
+  beginSurge(w, p, MOVE.surgeDur, 1, MOVE.surgeCost);
+  p.cdSurge = MOVE.surgeCooldown;
+  p.stance = false;
+  p.dribbling = false;
 }
 
 function startFieldDive(w: World, p: PlayerState, inp: PlayerInput): void {
@@ -304,7 +301,8 @@ function performKick(w: World, p: PlayerState, inp: PlayerInput, target: Vec3 | 
     case 'push':
       pushVelocity(p, inp, vel, spin);
       kickBall(w, p, vel, spin, 'push', 0.25, 0.24);
-      p.boost = 1.5;
+      // Knock it ahead and chase: a short surge to catch up with the ball.
+      beginSurge(w, p, MOVE.pushSurgeDur, MOVE.pushSurgeStrength, MOVE.pushSurgeCost);
       break;
     case 'flick':
       flickVelocity(p, inp, vel, spin);
@@ -480,13 +478,6 @@ function stepAction(w: World, p: PlayerState, inp: PlayerInput, dt: number): voi
     case 'slide':
       stepSlide(w, p);
       break;
-    case 'dash': {
-      const sp = p.actionPower * (1 - 0.25 * (p.actionT / p.actionDur));
-      p.vel.x = p.actionDirX * sp;
-      p.vel.z = p.actionDirZ * sp;
-      p.yaw = turnToward(p.yaw, yawOf(p.actionDirX, p.actionDirZ), 20 * dt);
-      break;
-    }
     case 'dive':
     case 'gkDive':
       if (p.onGround && p.actionT > 0.1) {
@@ -521,7 +512,6 @@ const BUSY: ReadonlySet<ActionKind> = new Set([
   'tackle',
   'slide',
   'getup',
-  'dash',
   'dive',
   'gkDive',
   'gkThrow',
@@ -533,7 +523,7 @@ const BUSY: ReadonlySet<ActionKind> = new Set([
 /** Process one tick of input edges and advance the current action. */
 export function updatePlayerActions(w: World, p: PlayerState, inp: PlayerInput, dt: number, frozen: boolean): void {
   p.cdSlide = Math.max(0, p.cdSlide - dt);
-  p.cdDash = Math.max(0, p.cdDash - dt);
+  p.cdSurge = Math.max(0, p.cdSurge - dt);
   p.cdTackle = Math.max(0, p.cdTackle - dt);
   p.cdDive = Math.max(0, p.cdDive - dt);
   p.cdPush = Math.max(0, p.cdPush - dt);
@@ -548,6 +538,7 @@ export function updatePlayerActions(w: World, p: PlayerState, inp: PlayerInput, 
   if (frozen) {
     cancelCharge(p);
     p.stance = false;
+    p.dribbling = false;
     return;
   }
 
@@ -571,6 +562,7 @@ export function updatePlayerActions(w: World, p: PlayerState, inp: PlayerInput, 
   if (BUSY.has(p.action)) {
     if (p.chargeKind !== 'none' && p.action !== 'push') cancelCharge(p);
     p.stance = false;
+    p.dribbling = false;
     return;
   }
 
@@ -581,10 +573,14 @@ export function updatePlayerActions(w: World, p: PlayerState, inp: PlayerInput, 
     if (p.chargeKind === 'shoot') p.curl = btn & BTN.CURVE ? 1 : 0;
     if (released & bit) fireCharge(w, p, inp);
     p.stance = false;
+    p.dribbling = false;
     return;
   }
 
-  p.stance = (btn & BTN.STANCE) !== 0 && !hasBall && p.onGround;
+  const stanceHeld = (btn & BTN.STANCE) !== 0 && p.onGround && p.surgeT <= 0;
+  p.stance = stanceHeld && !hasBall;
+  // With the ball at your feet the same button is close control: lower, slower, precise.
+  p.dribbling = stanceHeld && hasBall && !holding;
 
   if (pressed === 0) return;
   if (p.action === 'celebrate') p.action = 'none';
@@ -632,7 +628,7 @@ export function updatePlayerActions(w: World, p: PlayerState, inp: PlayerInput, 
     return;
   }
   if (pressed & BTN.DASH) {
-    if (!holding) startDash(w, p, inp);
+    if (!holding) startSurge(w, p);
     return;
   }
   if (pressed & BTN.DIVE) {

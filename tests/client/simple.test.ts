@@ -49,7 +49,7 @@ describe('Simple control scheme', () => {
     expect(m.map(BTN.SLIDE, noBall)).toBe(BTN.SLIDE);
   });
 
-  it('Burst pushes the ball when you have it and dashes when you do not', () => {
+  it('Surge key pushes the ball when you have it and surges when you do not', () => {
     const m = new SimpleMapper();
     expect(m.map(BTN.PUSH, withBall)).toBe(BTN.PUSH);
     expect(m.map(BTN.PUSH, noBall)).toBe(BTN.DASH);

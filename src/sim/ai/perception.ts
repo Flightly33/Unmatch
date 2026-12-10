@@ -1,7 +1,7 @@
 // Shared per-tick AI perception: ball prediction, interception times and team roles.
 
 import { attackSign, ownGoalZ } from '../arena';
-import { BALL, PLAYER } from '../config';
+import { BALL, MOVE } from '../config';
 import { BallPath, predictBall } from '../predict';
 import type { PlayerState, TeamId, World } from '../types';
 
@@ -111,7 +111,7 @@ export class Perception {
     if (b.owner >= 0) {
       const o = w.players[b.owner]!;
       const d = Math.hypot(o.pos.x - p.pos.x, o.pos.z - p.pos.z);
-      out.t = d / PLAYER.sprintSpeed;
+      out.t = d / MOVE.sprintSpeed;
       out.x = b.pos.x;
       out.y = b.pos.y;
       out.z = b.pos.z;
@@ -119,7 +119,7 @@ export class Perception {
       return;
     }
     const path = this.path;
-    const spd = PLAYER.sprintSpeed * 0.92;
+    const spd = MOVE.sprintSpeed * 0.92;
     const sp = Math.hypot(p.vel.x, p.vel.z);
     for (let i = 0; i < path.n; i++) {
       const by = path.y[i]!;
@@ -136,7 +136,7 @@ export class Perception {
       let turn = 0;
       if (sp > 1 && d > 0.1) {
         const cos = (dx * p.vel.x + dz * p.vel.z) / (Math.hypot(dx, dz) * sp);
-        turn = (1 - cos) * 0.18 * (sp / PLAYER.sprintSpeed);
+        turn = (1 - cos) * 0.18 * (sp / MOVE.sprintSpeed);
       }
       const need = d / spd + turn;
       if (need <= path.t[i]!) {

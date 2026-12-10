@@ -5,7 +5,7 @@
 import { arenaForTeamSize, collideBallArena, goalCheck } from './arena';
 import { updatePlayerActions, stumble } from './actions';
 import { createBall, placeBall } from './ball';
-import { BALL, BALL_SUBSTEPS, CONTROL, DT, PLAYER } from './config';
+import { BALL, BALL_SUBSTEPS, CONTROL, DT, MOVE, PLAYER } from './config';
 import { keeperHands, updateGoalkeeperRoles } from './goalkeeper';
 import { integrateBall } from './ball';
 import { createMatchState, isFrozen, resetForKickoff, respawnBallNearHuman, scoreGoal, updateMatch } from './match';
@@ -231,18 +231,36 @@ function resolvePlayerCollisions(w: World): void {
         a.vel.z += nz * rv * 0.5;
         b.vel.x -= nx * rv * 0.5;
         b.vel.z -= nz * rv * 0.5;
-        if (-rv > 6.5) {
-          // Hard bump: whoever was moving less into the collision gets knocked off balance.
+        const closing = -rv;
+        if (closing > MOVE.bumpFlinch) {
+          // Whoever was moving less into the collision takes the worse of it.
           const aInto = a.vel.x * nx + a.vel.z * nz;
           const bInto = -(b.vel.x * nx + b.vel.z * nz);
           const victim = aInto < bInto ? a : b;
-          w.events.push({ type: 'bump', a: a.id, b: b.id, speed: -rv });
-          if (w.ball.owner === victim.id && !w.ball.held) releaseBall(w);
-          stumble(w, victim);
+          const other = victim === a ? b : a;
+          w.events.push({ type: 'bump', a: a.id, b: b.id, speed: closing });
+          if (closing > MOVE.bumpStumble) {
+            if (w.ball.owner === victim.id && !w.ball.held) releaseBall(w);
+            stumble(w, victim);
+          } else {
+            // A shoulder knock: both shift their weight, the victim more, then recover.
+            const k = clamp((closing - MOVE.bumpFlinch) / (MOVE.bumpStumble - MOVE.bumpFlinch), 0, 1);
+            flinch(victim, victim === a ? -nx : nx, victim === a ? -nz : nz, 0.55 + 0.45 * k);
+            flinch(other, other === a ? -nx : nx, other === a ? -nz : nz, 0.25 + 0.3 * k);
+          }
         }
       }
     }
   }
+}
+
+/** Body-contact weight shift: a brief stagger away from the contact, then recovery. */
+function flinch(p: PlayerState, dx: number, dz: number, strength: number): void {
+  const t = MOVE.flinchTime * strength;
+  if (t <= p.flinchT) return;
+  p.flinchT = t;
+  p.flinchX = dx;
+  p.flinchZ = dz;
 }
 
 // ---------------------------------------------------------------------------------------

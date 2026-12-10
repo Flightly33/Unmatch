@@ -259,15 +259,15 @@ async function main() {
       const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('unmatch.settings.v1') || '{}'));
       assert(await page.locator('#menu .set-row', { hasText: 'Control style' }).count() === 1, 'no control style setting');
       assert(await page.locator('#menu .set-row', { hasText: 'Lob pass' }).count() === 0, 'Simple scheme should hide the separate lob key');
-      const row = page.locator('#menu .set-row', { hasText: 'Burst' }).first();
+      const row = page.locator('#menu .set-row').filter({ has: page.locator('.set-label', { hasText: /^Surge$/ }) }).first();
       await row.locator('button.bind').first().click();
       await page.keyboard.press('KeyG');
       await page.waitForTimeout(200);
       let st = await saved();
-      assert(st.bindings?.push?.[0] === 'KeyG', `burst binding not saved: ${JSON.stringify(st.bindings?.push)}`);
+      assert(st.bindings?.push?.[0] === 'KeyG', `surge binding not saved: ${JSON.stringify(st.bindings?.push)}`);
       await menuButton(page, 'Reset to defaults').click();
       st = await saved();
-      assert(st.bindings?.push?.[0] === 'KeyE', `reset did not restore burst: ${JSON.stringify(st.bindings?.push)}`);
+      assert(st.bindings?.push?.[0] === 'KeyE', `reset did not restore surge: ${JSON.stringify(st.bindings?.push)}`);
       await menuButton(page, 'Advanced').click();
       st = await saved();
       assert(st.controlScheme === 'advanced', 'advanced scheme not saved');

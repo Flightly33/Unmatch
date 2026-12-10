@@ -193,7 +193,9 @@ export class InputManager {
       const map: [number, number][] = [
         [GAMEPAD.shoot, BTN.SHOOT],
         [GAMEPAD.pass, BTN.PASS],
-        [GAMEPAD.lobOrStance, BTN.LOB | BTN.STANCE],
+        // Simple lobs with a held RB, so LB is just stance / close control there.
+        [GAMEPAD.lobOrStance, this.scheme === 'simple' ? BTN.STANCE : BTN.LOB | BTN.STANCE],
+        [GAMEPAD.stance, BTN.STANCE],
         [GAMEPAD.sprint, BTN.SPRINT],
         [GAMEPAD.jump, BTN.JUMP],
         [GAMEPAD.slide, BTN.SLIDE],

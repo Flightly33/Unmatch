@@ -831,6 +831,50 @@ table.stats tr.me td {
 .stamina.low .fill {
   background: var(--danger);
 }
+.surge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+.surge .label {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: rgba(150, 200, 255, 0.45);
+  transition: color 0.2s;
+}
+.surge .meter {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+.surge .meter .fill {
+  height: 100%;
+  width: 100%;
+  background: rgba(90, 150, 255, 0.55);
+}
+.surge.ready .label {
+  color: #8fd4ff;
+}
+.surge.ready .meter .fill {
+  background: linear-gradient(90deg, #2f8cff, #8fe6ff);
+  box-shadow: 0 0 8px rgba(90, 190, 255, 0.9);
+}
+.surge.ready.weak .meter .fill {
+  background: linear-gradient(90deg, #2f6fcc, #6fa9d6);
+  box-shadow: none;
+}
+.surge.active .label {
+  color: #ffffff;
+  text-shadow: 0 0 8px #4fb4ff;
+}
+.surge.active .meter .fill {
+  background: #e8f8ff;
+  box-shadow: 0 0 10px #6cc8ff;
+}
 .hints {
   position: absolute;
   bottom: 22px;

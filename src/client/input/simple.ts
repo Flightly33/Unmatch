@@ -55,6 +55,7 @@ export class SimpleMapper {
     let b = raw;
     // C dives as the keeper; with the ball at your feet it is the rainbow flick for everyone.
     if (b & BTN.SLIDE && ctx.isGK && !ctx.hasBall) b = (b & ~BTN.SLIDE) | BTN.DIVE;
+    // E surges; with the ball it pushes the ball ahead first (the sim adds the chase surge).
     if (b & BTN.PUSH && !ctx.hasBall) b = (b & ~BTN.PUSH) | BTN.DASH;
     // Pass: tap passes, holding with the ball at your feet lobs. Without the ball it goes
     // straight through so first-time passes keep their timing.

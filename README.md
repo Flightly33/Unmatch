@@ -55,7 +55,7 @@ npm run server
 There are two control styles, switchable in **Settings → Controls**. Every key can be rebound
 there, and **H** in game shows the current keys.
 
-**Simple (default)** uses seven buttons. The game picks the right action for the situation:
+**Simple (default)** uses eight buttons. The game picks the right action for the situation:
 
 | Action | Keyboard / mouse | Gamepad |
 |---|---|---|
@@ -67,7 +67,8 @@ there, and **H** in game shows the current keys.
 | Sprint | Left Shift | LT |
 | Jump · with the ball: flick it up · in the air: Shoot for a jump kick | Space | A / Cross |
 | Slide tackle · with the ball: rainbow flick · as keeper: dive | C | B / Circle |
-| Burst: push the ball ahead, or dash without it | E | X / Square |
+| Surge (a short burst of speed) · with the ball: push it ahead and surge after it | E | X / Square |
+| Defensive stance (hold) · with the ball: close control | Q | LB or L3 |
 | Ball camera | V | R3 |
 | Pause | Esc | Start |
 
@@ -86,9 +87,9 @@ there, and **H** in game shows the current keys.
 | Jump / flick the ball up | Space | A / Cross |
 | Slide tackle · with the ball: rainbow flick | C | B / Circle |
 | Standing tackle | Middle mouse (or Shoot near a dribbler) | D-pad up |
-| Defensive stance (hold) | Q | LB |
+| Defensive stance (hold) · with the ball: close control | Q | LB (L3 with the ball) |
 | Dive (keeper dive / diving header) | R | Y / Triangle |
-| Dash | X | D-pad down |
+| Surge (a short burst of speed) | X | D-pad down |
 | Ball camera | V | R3 |
 | Pause | Esc | Start |
 | Free Play: ball to feet / cross | B / N | — |
@@ -105,6 +106,31 @@ ball up your back and over your head to drop a few metres ahead. Turning, even a
 about-face, swings the ball around you instead of losing it. Whoever is deepest in their own box becomes the keeper
 automatically and gets the gloves and keeper dives. A draw at full time goes to golden goal.
 
+**How movement works.** Players have momentum. They take a moment to reach full speed, and
+letting go of the stick brakes them over a few steps instead of stopping dead. Small direction
+changes are near instant and wider ones lean into an arc. A sharp cut at speed plants the
+outside foot and costs speed. Reversing at a sprint brakes along the old line, pivots side-on
+and pushes off the other way. All of this is quicker at low speed. Sprint is about 1.45 times
+jog pace and costs stamina; walking and jogging recover it. **Surge** is a short, smooth burst
+above sprint speed with a blue trail at the feet, a sound and a meter under the stamina bar.
+It costs a chunk of stamina and has a 2.2 s cooldown. With the ball the push key knocks the
+ball ahead and surges after it. Holding stance with the ball switches to **close control**:
+slower, lower, quicker feet, with the ball kept tight so you can shift it left and right.
+Low stamina makes sprints and surges weaker and the running heavier, but never switches
+them off. Running with the ball is slower than without it.
+
+**Camera near walls.** The camera trails slightly as you accelerate and leads sideways runs.
+With your back to a wall or your own goal it backs out through the glass rather than closing
+in on your player. Goal nets, the goal frame and nearby glass posts fade while they are
+between the camera and the pitch.
+
+**Tuning movement.** Every movement value (speeds, acceleration and braking curves, cut and
+pivot timing, Surge strength, duration, cost and cooldown, stamina rates) is in `MOVE` in
+`src/sim/config.ts`. In `npm run dev`, press **F8** (or open `/?debug=move`) for a movement
+overlay with a speed graph, the live locomotion state and a slider for every value; it works
+offline only and is compiled out of production builds. The server runs the same file, so
+redeploy it with the game after changing a value.
+
 ## Architecture
 
 ```
@@ -112,10 +138,10 @@ src/
   sim/            Deterministic game simulation: plain data, no DOM, no three.js
     world.ts        createWorld / stepWorld: fixed 60 Hz step, events out
     ball.ts         gravity, drag, Magnus curve, spin, bounces, rolling, nets, goal detection
-    player.ts       locomotion, momentum turning, stamina, jumps, collisions
+    player.ts       locomotion: momentum, braking, arcs, cuts, pivots, Surge, stamina, jumps
     possession.ts   first touch and spring-based dribbling
     kick.ts strike.ts  aimed shots, passes with teammate assist, volleys, headers, bicycles
-    actions.ts      tackles, slides, stance, dash, dives, flicks, push ball
+    actions.ts      tackles, slides, stance and close control, Surge, dives, flicks, push ball
     goalkeeper.ts   automatic keeper role, catches, parries, dives, throws and punts
     match.ts        kickoff countdown, clock, goals, golden goal, free play resets
     ai/             bots: perception, roles (carrier, presser, support, cover, keeper),
@@ -148,8 +174,13 @@ Key points:
   last two ticks. On a very slow machine the game slows down instead of stuttering through a backlog of
   catch-up steps.
 - **Procedural characters.** A segmented humanoid rig (no skinning) driven by procedural
-  locomotion: the gait phase advances with distance travelled, so feet don't slide. Action
-  clips are timed to the sim's contact moments. The joints match a standard humanoid set, so
+  locomotion, so the animation always follows the simulated movement. A gait blend space
+  over real speed sets cadence, stride, knee lift, arm pump, lean and pelvis height; the gait
+  phase advances with distance travelled and two-bone IK places the feet, so they don't
+  slide. Lean comes from the measured acceleration (forward when driving, back when braking,
+  into turns), a sharp cut pins the planted foot in world space while the body turns over it,
+  and reversals, stops, Surge, close control, tiredness, landings and bumps each shape the
+  pose. Action clips are timed to the sim's contact moments. The joints match a standard humanoid set, so
   a skinned glTF character could replace the rig later. How the athletes look is described
   under [Art and audio](#art-and-audio).
 
@@ -230,9 +261,11 @@ changes, and the crowd recording is turned into a seamless loop at runtime. The 
 
 ## Testing
 
-- `npm test` runs 65 tests. 41 are simulation tests covering ball physics (bounce decay, rolling
+- `npm test` runs 71 tests. 47 are simulation tests covering ball physics (bounce decay, rolling
   distance, walls, posts, crossbar, curve, a fuzz test that the ball never leaves the arena),
-  locomotion and stamina, possession (including about-faces and sprint reversals), shots,
+  movement (acceleration curves, braking steps, cut classes, arcs, the sprint reversal pivot,
+  no diagonal bonus, Surge, low stamina weakening but never disabling), possession
+  (including about-faces and sprint reversals), shots,
   passes, curve and curled shots, push ball, rainbow flick, jump kick, tackles, slides,
   volleys, keeper catches and role changes, match flow and golden goal, determinism, and
   complete bot-vs-bot matches (1v1, 2v2, 5v5, and 3v3 at all three difficulties)

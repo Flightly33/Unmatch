@@ -8,3 +8,4 @@ export { BallPath, predictBall } from './predict';
 export { createWorld, cloneWorld, stepWorld, makeInput, NEUTRAL_INPUT, DEFAULT_CONFIG } from './world';
 export { aimTarget } from './kick';
 export { isBusy } from './actions';
+export { accelAt, brakeAt, freshness, surgeLevel } from './player';

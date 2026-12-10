@@ -70,7 +70,9 @@ export function dribbleTarget(w: World, p: PlayerState, out: { x: number; z: num
   const lead =
     p.chargeKind !== 'none' || isKickAction(p.action)
       ? CONTROL.dribbleLeadCharging
-      : CONTROL.dribbleLeadBase + CONTROL.dribbleLeadPerSpeed * s;
+      : p.dribbling
+        ? CONTROL.dribbleLeadClose
+        : CONTROL.dribbleLeadBase + CONTROL.dribbleLeadPerSpeed * s;
   const fx = Math.sin(p.yaw);
   const fz = Math.cos(p.yaw);
   // Slightly toward the right foot so the ball doesn't sit dead-center under the body.
@@ -130,11 +132,11 @@ export function applyPossessionForces(w: World, dt: number): void {
     return;
   }
   dribbleTarget(w, p, tgt);
-  const k = p.sprinting ? CONTROL.dribbleSpringSprint : CONTROL.dribbleSpring;
+  const k = p.dribbling ? CONTROL.dribbleSpringClose : p.sprinting ? CONTROL.dribbleSpringSprint : CONTROL.dribbleSpring;
   const dvx0 = p.vel.x + (tgt.x - b.pos.x) * k - b.vel.x;
   const dvz0 = p.vel.z + (tgt.z - b.pos.z) * k - b.vel.z;
   const dv = Math.sqrt(dvx0 * dvx0 + dvz0 * dvz0);
-  const maxDv = CONTROL.dribbleMaxAccel * dt;
+  const maxDv = (p.dribbling ? CONTROL.dribbleMaxAccelClose : CONTROL.dribbleMaxAccel) * dt;
   const f = dv > maxDv ? maxDv / dv : 1;
   b.vel.x += dvx0 * f;
   b.vel.z += dvz0 * f;

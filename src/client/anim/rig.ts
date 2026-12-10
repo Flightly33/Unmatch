@@ -59,6 +59,7 @@ export class Rig {
   private readonly textures = new Set<THREE.Texture>();
   /** World-space helpers for effects (ball-holding, foot contact). */
   readonly handR: THREE.Object3D;
+  readonly footL: THREE.Object3D;
   readonly footR: THREE.Object3D;
   readonly headNode: THREE.Object3D;
 
@@ -164,6 +165,7 @@ export class Rig {
     order[J.footR] = ankleR;
     this.joints = order;
     this.handR = handR;
+    this.footL = ankleL;
     this.footR = ankleR;
     this.headNode = head;
   }
@@ -194,9 +196,11 @@ export class Rig {
         // Torso: +x bends forward, +y twists left, +z leans right.
         o.rotation.set(a, b, c);
       } else {
+        // Limbs hang along -Y: twist about the limb's own axis first, then flex, then
+        // abduct about the parent's forward axis. This is the decomposition the leg IK solves.
         const s = LIMB_SIGN[j]!;
         const right = RIGHT_SIDE.has(j);
-        o.rotation.set(s * a, right ? -b : b, right ? -c : c);
+        o.rotation.set(s * a, right ? -c : c, right ? -b : b, 'ZXY');
       }
     }
     this.body.position.set(-p[R_SIDE]!, p[R_HEIGHT]!, p[R_FWD]!);

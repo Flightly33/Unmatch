@@ -31,6 +31,9 @@ function pickStyle(h: number): HairStyle {
 
 export class PlayerView {
   readonly rig: Rig;
+  /** Surge streak emission: fractional motes owed, and which boot sheds the next one. */
+  surgeEmit = 0;
+  surgeFoot = 0;
   readonly anim = new Animator();
   private readonly ring: THREE.Mesh;
   private readonly marker: THREE.Mesh | null = null;

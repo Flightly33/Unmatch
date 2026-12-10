@@ -362,7 +362,7 @@ export class Menu {
           h(
             'div',
             { class: 'set-row' },
-            h('span', { class: 'set-label' }, 'Control style', h('small', {}, s.controlScheme === 'simple' ? 'Fewer keys; context picks the move (C slides or dives, E pushes or dashes, hold Pass to lob)' : 'Every action on its own key')),
+            h('span', { class: 'set-label' }, 'Control style', h('small', {}, s.controlScheme === 'simple' ? 'Fewer keys; context picks the move (C slides or dives, E surges or pushes the ball, Q stance or close control, hold Pass to lob)' : 'Every action on its own key')),
             this.segmented<ControlScheme>([['simple', 'Simple'], ['advanced', 'Advanced']], s.controlScheme, (v) => {
               s.controlScheme = v;
               change();

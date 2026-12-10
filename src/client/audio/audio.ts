@@ -269,6 +269,32 @@ export class AudioEngine {
     this.burst(0.25, gain * 0.18, 'bandpass', 900, 1.5, this.out(pan), 0.05);
   }
 
+  /** Surge: a low push-off thump under a rising, breathy sweep. */
+  surge(x: number, z: number, power: number): void {
+    if (!this.ctx) return;
+    const { pan, gain } = this.spatial(x, z);
+    const d = this.out(pan);
+    const ctx = this.ctx;
+    const g = gain * (0.55 + 0.45 * power);
+    this.tone(70, 38, 0.14, g * 0.45, 'sine', d);
+    // Band-passed noise whose centre climbs: the rush of the burst.
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 2.2;
+    const t0 = ctx.currentTime;
+    bp.frequency.setValueAtTime(380, t0);
+    bp.frequency.exponentialRampToValueAtTime(2600, t0 + 0.32);
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, t0);
+    env.gain.exponentialRampToValueAtTime(g * 0.32, t0 + 0.05);
+    env.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.42);
+    src.connect(bp).connect(env).connect(d);
+    src.start(t0, Math.random() * 0.8);
+    src.stop(t0 + 0.45);
+  }
+
   whistle(kind: 'short' | 'long' | 'triple'): void {
     if (!this.ctx) return;
     const ctx = this.ctx;

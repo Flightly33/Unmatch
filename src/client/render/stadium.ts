@@ -8,13 +8,47 @@ import { BRAND } from '../branding';
 import type { QualityConfig } from './renderer';
 import { makeAdTexture, makeBannerTexture, makeNetTexture, makeSoftDot } from './textures';
 
-const BOARD_H = 1.0;
+/** Ad-board height (m); the glass above it is see-through. */
+export const BOARD_H = 1.0;
 const BOARD_T = 0.14;
-const STAND_GAP = 2.2;
+/** Gap between the wall line and the front of the stands (m). */
+export const STAND_GAP = 2.2;
 const ROWS = 12;
 const ROW_DEPTH = 0.82;
 const ROW_RISE = 0.46;
 const STAND_BASE = 1.3;
+
+/**
+ * Screen-door fade for solid structure close to the camera (glass frame and rail, board backs,
+ * goal frame). Near a wall or behind a goal line the follow camera sits behind these, so
+ * whatever is within a couple of metres of the lens dissolves instead of slicing across the
+ * view. Dithered rather than blended, so the material stays opaque and needs no sorting.
+ */
+function fadeNearCamera(mat: THREE.Material): void {
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vNearFadeW;')
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+vec4 nearFadeP = vec4( transformed, 1.0 );
+#ifdef USE_INSTANCING
+  nearFadeP = instanceMatrix * nearFadeP;
+#endif
+vNearFadeW = ( modelMatrix * nearFadeP ).xyz;`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vNearFadeW;')
+      .replace(
+        'void main() {',
+        `void main() {
+  float nearFadeK = smoothstep( 1.5, 2.8, distance( vNearFadeW, cameraPosition ) );
+  float nearFadeN = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
+  if ( nearFadeK < nearFadeN ) discard;`,
+      );
+  };
+  mat.customProgramCacheKey = () => 'near-fade-v1';
+}
 
 interface PathPoint {
   x: number;
@@ -246,6 +280,8 @@ function makePitchMaterial(a: ArenaDims): THREE.MeshStandardMaterial {
 
 class GoalView {
   readonly group = new THREE.Group();
+  /** Frame and net materials of this goal (faded by the stadium when the camera is behind it). */
+  readonly fadeMats: THREE.Material[] = [];
   private readonly backGeo: THREE.PlaneGeometry;
   private readonly roofGeo: THREE.PlaneGeometry;
   private readonly backBase: Float32Array;
@@ -267,14 +303,19 @@ class GoalView {
     const gd = a.goalDepth;
     const z0 = side * a.halfL;
     const pr = a.postR;
+    // Per-goal frame material: dissolves near the camera and fades with the nets.
+    const frame = frameMat.clone();
+    frame.transparent = true;
+    fadeNearCamera(frame);
+    this.fadeMats.push(frame);
     const postGeo = new THREE.CylinderGeometry(pr, pr, gh + pr, 14);
     for (const sx of [-1, 1]) {
-      const post = new THREE.Mesh(postGeo, frameMat);
+      const post = new THREE.Mesh(postGeo, frame);
       post.position.set(sx * gw, (gh + pr) / 2, z0);
       post.castShadow = true;
       this.group.add(post);
     }
-    const bar = new THREE.Mesh(new THREE.CylinderGeometry(pr, pr, gw * 2 + pr * 2, 14), frameMat);
+    const bar = new THREE.Mesh(new THREE.CylinderGeometry(pr, pr, gw * 2 + pr * 2, 14), frame);
     bar.rotation.z = Math.PI / 2;
     bar.position.set(0, gh, z0);
     bar.castShadow = true;
@@ -309,6 +350,7 @@ class GoalView {
     back.position.set(0, gh / 2, zb);
     if (side < 0) back.rotation.y = Math.PI;
     this.group.add(back);
+    this.fadeMats.push(back.material as THREE.MeshStandardMaterial);
     // Side nets.
     for (const sx of [-1, 1]) {
       const g = new THREE.PlaneGeometry(gd, gh);
@@ -318,6 +360,7 @@ class GoalView {
       m.position.set(sx * gw, gh / 2, side * (a.halfL + gd / 2));
       m.rotation.y = Math.PI / 2;
       this.group.add(m);
+      this.fadeMats.push(m.material as THREE.MeshStandardMaterial);
     }
     // Roof net.
     this.roofGeo = new THREE.PlaneGeometry(gw * 2, gd, 22, 6);
@@ -328,6 +371,7 @@ class GoalView {
     roof.position.set(0, gh, side * (a.halfL + gd / 2));
     roof.rotation.x = -Math.PI / 2;
     this.group.add(roof);
+    this.fadeMats.push(roof.material as THREE.MeshStandardMaterial);
   }
 
   hit(x: number, y: number, speed: number): void {
@@ -446,6 +490,12 @@ function mergeParts(parts: [THREE.BufferGeometry, number][]): THREE.BufferGeomet
 export class Stadium {
   readonly group = new THREE.Group();
   private readonly goals: GoalView[] = [];
+  /**
+   * Per goal end: the pieces between a camera behind that goal line and the pitch (nets and
+   * the header board). The follow camera goes there when a player defends in front of their
+   * goal facing up the pitch; they fade so the view stays clear.
+   */
+  private readonly goalShade: { side: number; mats: THREE.Material[]; k: number }[] = [];
   private readonly crowdUniforms = { uTime: { value: 0 }, uExcite: { value: 0 } };
   private readonly disposables: { dispose(): void }[] = [];
   private excite = 0;
@@ -567,6 +617,7 @@ export class Stadium {
     bIn.receiveShadow = quality.shadows;
     this.add(bIn);
     const darkMat = new THREE.MeshStandardMaterial({ color: '#15181f', roughness: 0.7 });
+    fadeNearCamera(darkMat);
     this.add(new THREE.Mesh(boardsOut.build(), darkMat));
     const glassMat = new THREE.MeshStandardMaterial({
       color: '#cfe3ff',
@@ -581,6 +632,7 @@ export class Stadium {
     glassMesh.renderOrder = 2;
     this.add(glassMesh);
     const railMat = new THREE.MeshStandardMaterial({ color: '#c9ced8', roughness: 0.35, metalness: 0.6 });
+    fadeNearCamera(railMat);
     this.add(new THREE.Mesh(rail.build(), railMat));
     // Glass frame posts every ~3.5 m (instanced).
     const postGeo = new THREE.BoxGeometry(0.06, a.wallH - BOARD_H, 0.06);
@@ -604,20 +656,21 @@ export class Stadium {
     this.disposables.push(bannerTex);
     for (const side of [-1, 1]) {
       const w = a.goalHalfW * 2 + 0.6;
-      const m = new THREE.Mesh(
-        new THREE.BoxGeometry(w, 0.9, 0.15),
-        [darkMat, darkMat, darkMat, darkMat,
-          new THREE.MeshStandardMaterial({ map: bannerTex, emissive: '#ffffff', emissiveMap: bannerTex, emissiveIntensity: 0.9, roughness: 0.4 }),
-          darkMat],
-      );
+      // Own materials (transparent at full opacity) so the board can fade when the camera is behind it.
+      const shell = darkMat.clone();
+      const face = new THREE.MeshStandardMaterial({ map: bannerTex, emissive: '#ffffff', emissiveMap: bannerTex, emissiveIntensity: 0.9, roughness: 0.4 });
+      shell.transparent = face.transparent = true;
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.9, 0.15), [shell, shell, shell, shell, face, shell]);
       m.position.set(0, a.goalH + 0.45, side * (a.halfL + 0.08));
       if (side > 0) m.rotation.y = Math.PI;
       this.add(m);
+      this.goalShade.push({ side, mats: [shell, face], k: 0 });
     }
 
     // --- Goals
     const frameMat = new THREE.MeshStandardMaterial({ color: '#f7f7f7', roughness: 0.3, metalness: 0.25 });
     const backMat = new THREE.MeshStandardMaterial({ color: '#7d8590', roughness: 0.6, metalness: 0.4 });
+    fadeNearCamera(backMat);
     const netTex = makeNetTexture();
     this.disposables.push(netTex);
     const netMat = new THREE.MeshStandardMaterial({
@@ -632,6 +685,7 @@ export class Stadium {
     for (const side of [-1, 1]) {
       const g = new GoalView(a, side, frameMat, backMat, netMat);
       this.goals.push(g);
+      this.goalShade.find((sh) => sh.side === side)!.mats.push(...g.fadeMats);
       this.add(g.group);
     }
 
@@ -813,12 +867,20 @@ export class Stadium {
     this.goals[goal === 0 ? 0 : 1]?.hit(x, y, speed);
   }
 
-  /** excitement 0..1 (ball near goals, shots, goals). */
-  update(dt: number, time: number, excitement: number): void {
+  /** excitement 0..1 (ball near goals, shots, goals). `cam` is the camera position, for see-through goal ends. */
+  update(dt: number, time: number, excitement: number, cam?: { x: number; z: number }): void {
     this.excite += (excitement - this.excite) * Math.min(1, dt * (excitement > this.excite ? 6 : 1.2));
     this.crowdUniforms.uTime.value = time;
     this.crowdUniforms.uExcite.value = this.excite;
     for (const g of this.goals) g.update(dt);
+    const a = this.arena;
+    for (const sh of this.goalShade) {
+      const behind = cam !== undefined && cam.z * sh.side > a.halfL - 0.02 && Math.abs(cam.x) < a.goalHalfW + 2.5;
+      const want = behind ? 1 : 0;
+      if (sh.k === want) continue;
+      sh.k = want > sh.k ? Math.min(1, sh.k + dt * 8) : Math.max(0, sh.k - dt * 4);
+      for (const m of sh.mats) m.opacity = 1 - 0.85 * sh.k;
+    }
   }
 
   dispose(): void {
