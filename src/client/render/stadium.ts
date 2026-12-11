@@ -24,6 +24,11 @@ const STAND_BASE = 1.3;
  * whatever is within a couple of metres of the lens dissolves instead of slicing across the
  * view. Dithered rather than blended, so the material stays opaque and needs no sorting.
  */
+function smooth01(t: number): number {
+  const x = Math.min(1, Math.max(0, t));
+  return x * x * (3 - 2 * x);
+}
+
 function fadeNearCamera(mat: THREE.Material): void {
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
@@ -42,12 +47,12 @@ vNearFadeW = ( modelMatrix * nearFadeP ).xyz;`,
       .replace(
         'void main() {',
         `void main() {
-  float nearFadeK = smoothstep( 1.5, 2.8, distance( vNearFadeW, cameraPosition ) );
+  float nearFadeK = smoothstep( 1.8, 3.4, distance( vNearFadeW, cameraPosition ) );
   float nearFadeN = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
   if ( nearFadeK < nearFadeN ) discard;`,
       );
   };
-  mat.customProgramCacheKey = () => 'near-fade-v1';
+  mat.customProgramCacheKey = () => 'near-fade-v2';
 }
 
 interface PathPoint {
@@ -320,14 +325,17 @@ class GoalView {
     bar.position.set(0, gh, z0);
     bar.castShadow = true;
     this.group.add(bar);
-    // Rear support frame (thin, dark).
+    // Rear support frame (thin, dark); fades with the nets.
+    const rearMat = backMat.clone();
+    rearMat.transparent = true;
+    this.fadeMats.push(rearMat);
     const r2 = 0.03;
     const zb = side * (a.halfL + gd);
     const rear = (x0: number, y0: number, za: number, x1: number, y1: number, zc: number): void => {
       const from = V(x0, y0, za);
       const to = V(x1, y1, zc);
       const len = from.distanceTo(to);
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(r2, r2, len, 6), backMat);
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(r2, r2, len, 6), rearMat);
       m.position.copy(from).add(to).multiplyScalar(0.5);
       m.quaternion.setFromUnitVectors(V(0, 1, 0), to.clone().sub(from).normalize());
       this.group.add(m);
@@ -875,10 +883,20 @@ export class Stadium {
     for (const g of this.goals) g.update(dt);
     const a = this.arena;
     for (const sh of this.goalShade) {
-      const behind = cam !== undefined && cam.z * sh.side > a.halfL - 0.02 && Math.abs(cam.x) < a.goalHalfW + 2.5;
-      const want = behind ? 1 : 0;
-      if (sh.k === want) continue;
-      sh.k = want > sh.k ? Math.min(1, sh.k + dt * 8) : Math.max(0, sh.k - dt * 4);
+      // Fade by how close the camera is to this goal (the box from the posts back to the rear
+      // net): fully see-through within 2.5 m, solid again from 4.5 m. A keeper's camera, or
+      // any camera behind the line or beside a post, sits that close; a striker's never does.
+      let want = 0;
+      if (cam !== undefined) {
+        const inFront = a.halfL - cam.z * sh.side; // > 0: on the pitch side of the goal line
+        const wide = Math.max(0, Math.abs(cam.x) - a.goalHalfW);
+        const d = Math.hypot(Math.max(0, inFront), wide);
+        want = 1 - smooth01((d - 2.5) / 2);
+      }
+      if (Math.abs(sh.k - want) < 1e-3) {
+        if (sh.k === want) continue;
+        sh.k = want;
+      } else sh.k = want > sh.k ? Math.min(want, sh.k + dt * 8) : Math.max(want, sh.k - dt * 4);
       for (const m of sh.mats) m.opacity = 1 - 0.94 * sh.k;
     }
   }
