@@ -8,9 +8,15 @@
 //   ALLOWED_ORIGINS  comma-separated origins allowed to use matchmaking / open sockets, e.g.
 //                    "https://my-game.netlify.app". Unset = any origin.
 //   MAX_ROOMS        cap on simultaneous rooms in this process (default 50)
+//   DATABASE_URL     Postgres connection string for ranked accounts (secret: set it in the
+//                    host's environment settings, never in the game files). Unset = ranked
+//                    accounts live in memory and are lost when the server restarts.
+//   DATABASE_SSL     "verify" (default), "no-verify" (hosts with their own certificate
+//                    authority, e.g. Supabase's pooler) or "off" (local database)
+//   TRUST_PROXY      hops of reverse proxy in front of this server, for per-IP sign-in limits
+//                    (default 1, right for Render; 0 when nothing sits in front)
 //
-// There are no secrets here and the client never needs any: the browser only learns this
-// server's public URL.
+// The browser never needs a secret: it only learns this server's public URL.
 
 import fs from 'node:fs';
 import http from 'node:http';
@@ -20,7 +26,10 @@ import { matchMaker, Server } from '@colyseus/core';
 import { WebSocketTransport } from '@colyseus/ws-transport';
 import express from 'express';
 import { ROOM_NAME } from '../src/net/protocol';
-import { SoccerRoom } from './room';
+import { RANKED_ROOM } from '../src/net/ranks';
+import { createAccountService, mountAccountRoutes } from './ranked/accounts';
+import { storeFromEnv, type RankStore } from './ranked/store';
+import { RankedRoom, SoccerRoom } from './room';
 
 export interface StartOptions {
   port: number;
@@ -28,6 +37,11 @@ export interface StartOptions {
   staticDir?: string | null;
   allowedOrigins?: string[];
   maxRooms?: number;
+  /** Ranked account storage (default: from DATABASE_URL, else in memory). */
+  store?: RankStore;
+  trustProxy?: number;
+  /** New ranked accounts per IP per hour (default 30). */
+  registerPerHour?: number;
 }
 
 export interface RunningServer {
@@ -44,6 +58,10 @@ function originAllowed(origin: string | null | undefined, allowed: string[]): bo
 export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const allowed = (opts.allowedOrigins ?? []).map((o) => o.trim().replace(/\/$/, '')).filter(Boolean);
   SoccerRoom.maxRooms = opts.maxRooms ?? 50;
+  const store = opts.store ?? storeFromEnv(process.env);
+  await store.init();
+  const accounts = createAccountService(store);
+  SoccerRoom.accounts = accounts;
 
   if (allowed.length) {
     matchMaker.controller.getCorsHeaders = (headers: Headers) => {
@@ -70,9 +88,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     auth: false,
     express: (app) => {
       app.disable('x-powered-by');
+      app.set('trust proxy', opts.trustProxy ?? 1);
       app.get('/health', (_req, res) => {
-        res.json({ ok: true, rooms: SoccerRoom.liveRooms });
+        res.json({ ok: true, rooms: SoccerRoom.liveRooms, ranked: store.persistent ? 'database' : 'memory' });
       });
+      mountAccountRoutes(app, accounts, allowed, { registerPerHour: opts.registerPerHour });
       if (staticDir) {
         app.use(
           express.static(staticDir, {
@@ -87,6 +107,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     },
   });
   gameServer.define(ROOM_NAME, SoccerRoom).filterBy(['teamSize']);
+  gameServer.define(RANKED_ROOM, RankedRoom).filterBy(['teamSize']);
   await gameServer.listen(opts.port, opts.host);
   const addr = httpServer.address();
   const port = typeof addr === 'object' && addr ? addr.port : opts.port;
@@ -94,6 +115,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     port,
     close: async () => {
       await gameServer.gracefullyShutdown(false);
+      await store.close();
     },
   };
 }
@@ -110,8 +132,10 @@ if (isMain) {
     staticDir,
     allowedOrigins: (env.ALLOWED_ORIGINS || '').split(','),
     maxRooms: Number(env.MAX_ROOMS) || 50,
+    trustProxy: env.TRUST_PROXY === undefined ? 1 : Number(env.TRUST_PROXY) || 0,
   })
     .then((s) => {
+      if (!env.DATABASE_URL) console.warn('Ranked accounts are kept in memory (no DATABASE_URL): they reset when the server restarts.');
       const served = staticDir && fs.existsSync(path.join(staticDir, 'index.html')) ? ` · serving the game from ${staticDir}` : ' · no client build served (run npm run build first to host the game here too)';
       console.log(`Multiplayer server listening on port ${s.port}${served}`);
     })

@@ -9,6 +9,8 @@ import { AudioEngine } from './audio/audio';
 import { BRAND } from './branding';
 import { GameSession, SNAP_STRIDE, type PlaySession, type SessionOptions } from './game/session';
 import type { NetClient, NetEvents } from './net/netClient';
+import { AccountApi } from './net/account';
+import { rankFor, type RankResult } from '../net/ranks';
 import { checkServer, joinErrorText, noServerText, resolveServerUrl } from './net/serverUrl';
 import { NetSession } from './net/netSession';
 import { normalizeRoomCode, type LobbyState, type MatchStart } from '../net/protocol';
@@ -56,6 +58,10 @@ export class App {
   session: PlaySession | null = null;
   /** Online room connection (lobby or match), if any. */
   net: NetClient | null = null;
+  /** Ranked account (sign-in token, profile) on the current multiplayer server. */
+  readonly account = new AccountApi(() => resolveServerUrl(this.settings.serverUrl));
+  /** Screen to return to after leaving a room or a failed join. */
+  private onlineBack: 'online' | 'ranked' = 'online';
   /** Connection attempt in flight (cancellable). */
   private pendingNet: NetClient | null = null;
   private connectSeq = 0;
@@ -109,8 +115,18 @@ export class App {
             if (!c) this.menu.showOnlineError('Room codes are 5 letters/numbers, e.g. K7QXM.');
             else void this.connectOnline(`Joining room ${c}`, (cl) => cl.joinByCode(c));
           },
-          cancel: () => void this.leaveOnline('online'),
-          leave: () => void this.leaveOnline('online'),
+          ranked: (n) => {
+            const token = this.account.token;
+            if (!token) {
+              this.menu.showOnlineError('Sign in to play ranked.', 'ranked');
+              return;
+            }
+            this.menu.setRankResult(null);
+            void this.connectOnline('Finding a ranked match', (c) => c.ranked(n, token), 'ranked');
+          },
+          account: () => this.account,
+          cancel: () => void this.leaveOnline(this.onlineBack),
+          leave: () => void this.leaveOnline(this.onlineBack),
           team: (t) => this.net?.send('team', { team: t }),
           start: () => this.net?.send('start'),
           settings: (duration, difficulty) => this.net?.send('settings', { duration, difficulty }),
@@ -283,8 +299,9 @@ export class App {
     return g;
   }
 
-  private async connectOnline(label: string, join: (c: NetClient) => Promise<void>): Promise<void> {
+  private async connectOnline(label: string, join: (c: NetClient) => Promise<void>, back: 'online' | 'ranked' = 'online'): Promise<void> {
     await this.leaveOnline(null);
+    this.onlineBack = back;
     const id = ++this.connectSeq;
     const url = resolveServerUrl(this.settings.serverUrl);
     this.audio.unlock();
@@ -303,7 +320,7 @@ export class App {
       // Tell "no server here" apart from a real join error (bad code, full room).
       const health = await checkServer(url, 2500);
       if (id !== this.connectSeq) return;
-      this.menu.showOnlineError(health.ok ? joinErrorText(e) : noServerText(url, health.reason));
+      this.menu.showOnlineError(health.ok ? joinErrorText(e) : noServerText(url, health.reason), back);
       return;
     }
     if (!client) return;
@@ -320,7 +337,7 @@ export class App {
   }
 
   /** Leave the room (if any). `then`: screen to show afterwards (null = leave it to the caller). */
-  private async leaveOnline(then: 'online' | 'main' | null): Promise<void> {
+  private async leaveOnline(then: 'online' | 'ranked' | 'main' | null): Promise<void> {
     this.connectSeq++;
     const n = this.net ?? this.pendingNet;
     this.net = null;
@@ -329,6 +346,11 @@ export class App {
     if (this.session?.online) this.startAttract();
     if (then) this.menu.show(then);
     if (n) await n.leave();
+    if (n && then === 'ranked') {
+      // The server saves a leave/finish result just after the socket closes: show the new rating.
+      await new Promise((r) => setTimeout(r, 400));
+      if (this.menu.current === 'ranked' && !this.net && !this.pendingNet) this.menu.show('ranked');
+    }
   }
 
   private isCurrent(c: NetClient): boolean {
@@ -363,6 +385,13 @@ export class App {
       notice: (text: string) => {
         if (this.isCurrent(get())) this.toasts.show(text);
       },
+      rankResult: (r: RankResult) => {
+        if (!this.isCurrent(get())) return;
+        this.menu.setRankResult(r);
+        const sign = r.delta > 0 ? '+' : '';
+        this.toasts.show(`Ranked: ${sign}${r.delta} · ${rankFor(r.after, r.games).label}`);
+        void this.account.refresh().catch(() => undefined);
+      },
       dropped: () => {
         if (!this.isCurrent(get())) return;
         if (this.session instanceof NetSession) this.session.connected = false;
@@ -380,7 +409,9 @@ export class App {
         this.pendingNet = null;
         this.menu.setOnline(false);
         if (this.session?.online) this.startAttract();
-        if (!consented) this.menu.showOnlineError(reason);
+        if (!consented) this.menu.showOnlineError(reason, this.onlineBack);
+        // A ranked room closes itself after the results: back to the Ranked screen (new rating).
+        else if (this.onlineBack === 'ranked') this.menu.show('ranked');
       },
     };
   }

@@ -33,6 +33,8 @@ export const MSG = {
   start: 'start',
   /** client -> server: host changes { duration, difficulty } (lobby only). */
   settings: 'settings',
+  /** server -> client: RankResult after a ranked match (see ranks.ts). */
+  rankResult: 'rank',
 } as const;
 
 export const TEAM_SIZES = [1, 2, 3, 4, 5] as const;
@@ -63,6 +65,8 @@ export interface JoinOptions extends Partial<RoomSettings> {
   /** Simulation layout signature (catches a stale cached client talking to a newer server). */
   layout?: string;
   team?: number;
+  /** Ranked rooms: the sign-in token from the account API. */
+  token?: string;
 }
 
 export type RoomPhase = 'lobby' | 'match' | 'results';
@@ -74,6 +78,8 @@ export interface LobbySlot {
   human: boolean;
   connected: boolean;
   sessionId: string | null;
+  /** Ranked rooms: the player's rank label ("Gold II", "Placement 2/5"). */
+  rank?: string;
 }
 
 export interface LobbyState {
@@ -87,6 +93,8 @@ export interface LobbyState {
   /** Seconds until an automatic start (quick match) or until results end; -1 when none. */
   countdown: number;
   slots: LobbySlot[];
+  /** A ranked room: no bots fill seats, teams are balanced by rating, results count. */
+  ranked?: boolean;
 }
 
 export interface Welcome {

@@ -81,7 +81,12 @@ Legend: [x] done & tested · [~] partial · [ ] not started
 - [x] Input validation, origin allowlist, room cap, version/layout check on join
 - [x] Tests: codec + prediction units, real server with SDK clients, two-browser e2e (dev and
       production builds)
-- [ ] Not done: per-IP rate limiting, horizontal scaling (single process, in-memory rooms),
+- [x] Ranked: username/password accounts (scrypt, hashed bearer tokens, rate-limited sign-up and
+      sign-in), Postgres store (`DATABASE_URL`, memory fallback), ranked rooms that need a person in
+      every seat, Elo with placements and a leave penalty, seven tiers, leaderboard, rating
+      change on the results screen. Tested with SDK clients (memory and Postgres 16) and two
+      browsers (queue, kickoff, a leaver's penalty, full match to results)
+- [ ] Not done: per-IP rate limiting on room joins, horizontal scaling (single process, in-memory rooms),
       spectators, voice/text chat
 
 ### Stage 5: Polish
@@ -106,7 +111,7 @@ Legend: [x] done & tested · [~] partial · [ ] not started
 
 ## Verification log
 
-- `npm test`: 65 tests: 41 sim (physics, mechanics, skills, match flow, determinism, full bot
+- `npm test`: 79 tests (see README → Testing). Earlier 65-test breakdown: 41 sim (physics, mechanics, skills, match flow, determinism, full bot
   matches), 10 controls (Simple mapping, right-mouse curve), 7 network codec/prediction, 3 real-server integration, 4 sample loader
   (silence trim, seamless loop, every sound file present with credits).
 - `npm run test:e2e:online`: two browser profiles play an online match through the real server
@@ -135,6 +140,9 @@ Legend: [x] done & tested · [~] partial · [ ] not started
   checked with a sweep over 3 viewports x 21 render scales x 3 camera views.
 
 ## Known gaps / open questions
+
+- **Ranked has no password recovery** (no email by design) and no username filter. Matchmaking
+  doesn't band by rating; with a small player base it only balances teams.
 
 - **Only tested in headless Chromium with software rendering.** Real-GPU frame times, Firefox and
   Safari (pointer lock, Web Audio), and real gamepads (standard mapping assumed) are untested.

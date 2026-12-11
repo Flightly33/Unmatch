@@ -133,6 +133,8 @@ export function updateMatch(w: World, dt: number): void {
       if (w.ball.owner >= 0) m.possession[w.players[w.ball.owner]!.team]! += dt;
       if (m.overtime) {
         m.clock += dt;
+        const limit = w.config.overtimeLimit ?? 0;
+        if (limit > 0 && m.clock >= limit) endMatch(w);
       } else {
         m.clock -= dt;
         if (m.clock <= 0) {

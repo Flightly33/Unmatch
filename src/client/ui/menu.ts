@@ -17,6 +17,8 @@ import {
 } from '../input/bindings';
 import type { InputManager } from '../input/input';
 import type { ServerStatus } from '../net/serverUrl';
+import type { AccountApi } from '../net/account';
+import { LEAVE_PENALTY, PLACEMENT_GAMES, RANKED_TEAM_SIZES, TIERS, rankFor, passwordProblem, usernameProblem, type RankProfile, type RankResult } from '../../net/ranks';
 import { DURATIONS, QUICK_TEAM_SIZES, TEAM_SIZES, type LobbyState, type RoomSettings } from '../../net/protocol';
 import type { QualityPreset, Settings } from '../settings';
 import { h, show } from './dom';
@@ -29,6 +31,10 @@ export interface MatchSetup {
 
 export interface OnlineCallbacks {
   quick(teamSize: number): void;
+  /** Queue for a ranked match (needs a signed-in account). */
+  ranked(teamSize: number): void;
+  /** Ranked account on the current server. */
+  account(): AccountApi;
   create(s: RoomSettings): void;
   join(code: string): void;
   /** Abort a connection attempt in progress. */
@@ -56,7 +62,7 @@ export interface MenuCallbacks {
   ui(kind: 'hover' | 'click' | 'back'): void;
 }
 
-type Screen = 'main' | 'bot' | 'freeplay' | 'controls' | 'settings' | 'pause' | 'results' | 'online' | 'connecting' | 'lobby' | 'none';
+type Screen = 'main' | 'bot' | 'freeplay' | 'controls' | 'settings' | 'pause' | 'results' | 'online' | 'ranked' | 'leaderboard' | 'connecting' | 'lobby' | 'none';
 
 const DIFF_LABEL: Record<Difficulty, string> = { rookie: 'Rookie', pro: 'Pro', elite: 'Elite' };
 
@@ -78,6 +84,14 @@ export class Menu {
   private quickSize = 3;
   private roomSetup: RoomSettings = { teamSize: 2, duration: 180, difficulty: 'pro', private: true };
   private showServer = false;
+  private rankedSize = 1;
+  private rankedError = '';
+  /** 'signin' or 'register' form on the Ranked screen when signed out. */
+  private authMode: 'signin' | 'register' = 'signin';
+  /** Rating change from the last ranked match (shown on the results screen). */
+  private rankResult: RankResult | null = null;
+  /** The results on screen came from a ranked room. */
+  private resultsRanked = false;
 
   constructor(
     parent: HTMLElement,
@@ -170,6 +184,10 @@ export class Menu {
         return this.resultsScreen();
       case 'online':
         return this.onlineScreen();
+      case 'ranked':
+        return this.rankedScreen();
+      case 'leaderboard':
+        return this.leaderboardScreen();
       case 'connecting':
         return this.connectingScreen();
       case 'lobby':
@@ -189,6 +207,7 @@ export class Menu {
         { class: 'stack' },
         this.btn('Quick Match', () => this.cb.startMatch({ teamSize: 3, difficulty: 'pro', duration: 300 }), 'primary', '3v3 vs bots · 5 min'),
         this.btn('Play Online', () => this.show('online'), '', 'Quick match or a private room with friends'),
+        this.btn('Ranked', () => this.show('ranked'), '', 'Real players only · climb Bronze to Legend'),
         this.btn('Bot Match', () => this.show('bot'), '', '1v1 to 5v5 · pick difficulty'),
         this.btn('Free Play', () => this.show('freeplay'), '', 'Practice shooting, volleys and keeping'),
         this.btn('Controls', () => {
@@ -464,9 +483,16 @@ export class Menu {
   }
 
   /** Show the online screen with an error line (failed join, disconnect...). */
-  showOnlineError(msg: string): void {
-    this.onlineError = msg;
-    this.show('online');
+  showOnlineError(msg: string, screen: 'online' | 'ranked' = 'online'): void {
+    if (screen === 'ranked') this.rankedError = msg;
+    else this.onlineError = msg;
+    this.show(screen);
+  }
+
+  /** A ranked match's rating change (null clears it before a new match). */
+  setRankResult(r: RankResult | null): void {
+    this.rankResult = r;
+    if (r && this.screen === 'results') this.show('results');
   }
 
   showConnecting(text: string): void {
@@ -608,7 +634,7 @@ export class Menu {
     const teamCol = (team: 0 | 1): HTMLElement => {
       const t = BRAND.teams[team];
       const slots = L.slots.filter((sl) => sl.team === team);
-      const canSwitch = L.phase === 'lobby' && me && me.team !== team && slots.some((sl) => !sl.human);
+      const canSwitch = !L.ranked && L.phase === 'lobby' && me && me.team !== team && slots.some((sl) => !sl.human);
       return h(
         'div',
         { class: `lobby-team t${team}`, style: `--tc:${t.ui}` },
@@ -618,19 +644,26 @@ export class Menu {
             'div',
             { class: `slot${sl.human ? ' human' : ' bot'}${sl.sessionId === this.mySession ? ' me' : ''}${sl.human && !sl.connected ? ' away' : ''}` },
             h('span', { class: 'nm' }, sl.name),
-            h('span', { class: 'tag' }, !sl.human ? 'BOT' : sl.sessionId === L.host ? 'HOST' : !sl.connected ? 'RECONNECTING' : sl.sessionId === this.mySession ? 'YOU' : ''),
+            sl.rank ? h('span', { class: 'rk', style: `color:${tierColor(sl.rank)}` }, sl.rank) : null,
+            h('span', { class: 'tag' }, L.ranked && !sl.human ? 'OPEN' : !sl.human ? 'BOT' : L.ranked && sl.sessionId === this.mySession ? 'YOU' : sl.sessionId === L.host ? 'HOST' : !sl.connected ? 'RECONNECTING' : sl.sessionId === this.mySession ? 'YOU' : ''),
           ),
         ),
         canSwitch ? h('div', { class: 'row' }, this.btn(`Join ${t.name}`, () => o.team(team))) : null,
       );
     };
     let status = '';
-    if (L.phase === 'match') status = 'Match in progress — you will drop in shortly…';
+    if (L.ranked) {
+      const missing = L.slots.filter((sl) => !sl.human).length;
+      if (L.phase === 'match') status = 'Match in progress…';
+      else if (L.phase === 'results') status = 'Match over';
+      else if (missing > 0) status = `Waiting for ${missing} more player${missing === 1 ? '' : 's'} · ranked matches need a real person in every seat`;
+      else status = L.countdown >= 0 ? `Kickoff in ${L.countdown}s · teams are balanced by rating` : 'Starting…';
+    } else if (L.phase === 'match') status = 'Match in progress — you will drop in shortly…';
     else if (L.phase === 'results') status = `Back to the lobby in ${Math.max(0, L.countdown)}s`;
     else if (!L.private) status = L.countdown >= 0 ? `Match starts in ${L.countdown}s · bots fill empty seats` : 'Waiting for players…';
     else status = isHost ? 'You are the host: start when everyone is in. Empty seats get bots.' : `Waiting for ${hostName || 'the host'} to start the match`;
     const hostControls =
-      isHost && L.phase === 'lobby'
+      isHost && !L.ranked && L.phase === 'lobby'
         ? h(
             'div',
             { class: 'host-controls' },
@@ -643,30 +676,33 @@ export class Menu {
     return h(
       'div',
       { class: 'panel wide lobby' },
-      h('h2', {}, L.private ? 'Private Room' : 'Quick Match'),
-      h(
-        'div',
-        { class: 'room-code' },
-        h('span', { class: 'lbl' }, 'Room code'),
-        h('span', { class: 'code' }, L.code),
-        copyCode,
-        copyLink,
-      ),
-      h('p', { class: 'note' }, `${L.teamSize}v${L.teamSize} · ${L.duration / 60} min · ${DIFF_LABEL[L.difficulty]} bots`),
+      h('h2', {}, L.ranked ? `Ranked ${L.teamSize}v${L.teamSize}` : L.private ? 'Private Room' : 'Quick Match'),
+      L.ranked
+        ? h('p', { class: 'note' }, `${L.duration / 60} min · leaving before the final whistle counts as a loss (at least −${LEAVE_PENALTY})`)
+        : h(
+            'div',
+            { class: 'room-code' },
+            h('span', { class: 'lbl' }, 'Room code'),
+            h('span', { class: 'code' }, L.code),
+            copyCode,
+            copyLink,
+          ),
+      L.ranked ? null : h('p', { class: 'note' }, `${L.teamSize}v${L.teamSize} · ${L.duration / 60} min · ${DIFF_LABEL[L.difficulty]} bots`),
       h('div', { class: 'cols lobby-cols' }, teamCol(0), teamCol(1)),
       h('p', { class: 'lobby-status' }, status),
       hostControls,
       h(
         'div',
         { class: 'row' },
-        this.btn('Leave Room', () => o.leave(), 'back'),
-        isHost && L.phase === 'lobby' ? this.btn(L.private ? 'Start Match' : 'Start Now', () => o.start(), 'primary') : null,
+        this.btn(L.ranked && L.phase === 'lobby' ? 'Leave Queue' : 'Leave Room', () => o.leave(), 'back'),
+        isHost && !L.ranked && L.phase === 'lobby' ? this.btn(L.private ? 'Start Match' : 'Start Now', () => o.start(), 'primary') : null,
       ),
     );
   }
 
   showResults(world: World, humanId: number): void {
     this.lastResults = { world, humanId };
+    this.resultsRanked = this.onlineMode && !!this.lobby?.ranked;
     this.show('results');
   }
 
@@ -711,13 +747,203 @@ export class Menu {
         h('span', { class: 'dash' }, '–'),
         h('span', { style: `color:${t1.ui}` }, `${w.match.score[1]} ${t1.name}`),
       ),
-      w.match.overtime ? h('p', { class: 'note' }, 'Decided by golden goal') : null,
+      w.match.overtime ? h('p', { class: 'note' }, winner === -1 ? 'No goal in golden-goal overtime' : 'Decided by golden goal') : null,
       table,
-      this.onlineMode
+      this.resultsRanked ? this.rankPanel() : null,
+      this.resultsRanked
+        ? h('div', { class: 'row' }, this.btn('Back to Ranked', () => this.cb.online.leave(), 'primary'))
+        : this.onlineMode
         ? h('div', { class: 'row' }, this.btn('Leave Room', () => this.cb.online.leave(), 'back'), this.btn('Back to Lobby', () => this.cb.online.toLobby(), 'primary'))
         : h('div', { class: 'row' }, this.btn('Main Menu', () => this.cb.quitToMenu(), 'back'), this.btn('Rematch', () => this.cb.restart(), 'primary')),
     );
   }
+
+  // Ranked
+
+  private rankPanel(): HTMLElement {
+    const r = this.rankResult;
+    if (!r) return h('div', { class: 'rank-panel' }, h('p', { class: 'note spinner' }, 'Saving ranked result…'));
+    const before = rankFor(r.before, Math.max(0, r.games - 1));
+    const after = rankFor(r.after, r.games);
+    const sign = r.delta > 0 ? '+' : r.delta < 0 ? '−' : '±';
+    const outcome = { win: 'Win', loss: 'Loss', draw: 'Draw', left: 'Left early' }[r.outcome];
+    const changed = before.label !== after.label;
+    return h(
+      'div',
+      { class: 'rank-panel' },
+      h('span', { class: `delta ${r.delta > 0 ? 'up' : r.delta < 0 ? 'down' : ''}` }, `${sign}${Math.abs(r.delta)}`),
+      h(
+        'div',
+        {},
+        h('div', { class: 'rk-big', style: `color:${after.tier?.color ?? 'inherit'}` }, after.label),
+        h('div', { class: 'note' }, `${outcome} · rating ${r.before} → ${r.after}${changed && !after.placement && !before.placement ? (r.delta > 0 ? ' · promoted!' : ' · demoted') : ''}`),
+      ),
+    );
+  }
+
+  private rankCard(p: RankProfile): HTMLElement {
+    const rk = rankFor(p.rating, p.games);
+    const color = rk.tier?.color ?? '#9aa7b8';
+    const bar = h('div', { class: 'rk-bar' }, h('div', { class: 'fill', style: `width:${Math.round(rk.progress * 100)}%;background:${color}` }));
+    return h(
+      'div',
+      { class: 'rank-card', style: `--rc:${color}` },
+      h('div', { class: 'emblem' }, rk.tier ? rk.tier.name.slice(0, 1) : '?'),
+      h(
+        'div',
+        { class: 'info' },
+        h('div', { class: 'who' }, p.username),
+        h('div', { class: 'rk-big' }, rk.label),
+        bar,
+        h(
+          'div',
+          { class: 'note' },
+          rk.placement
+            ? `Win or lose, your rank appears after ${PLACEMENT_GAMES} matches · rating ${p.rating}`
+            : `Rating ${p.rating} · ${p.wins}W ${p.losses}L${p.position ? ` · #${p.position} on the leaderboard` : ''}`,
+        ),
+      ),
+    );
+  }
+
+  private rankedScreen(): HTMLElement {
+    const o = this.cb.online;
+    const acc = o.account();
+    const err = this.rankedError;
+    this.rankedError = '';
+    const errLine = h('p', { class: 'error' }, err);
+    show(errLine, !!err);
+    const body = h('div', { class: 'ranked-body' });
+    const fail = (e: unknown): void => {
+      errLine.textContent = e instanceof Error ? e.message : String(e);
+      show(errLine, true);
+    };
+
+    const signedOut = (): void => {
+      const reg = this.authMode === 'register';
+      const user = h('input', { class: 'text', type: 'text', maxlength: 16, placeholder: 'Username', 'aria-label': 'Username', autocomplete: 'username', spellcheck: 'false' });
+      const pass = h('input', { class: 'text', type: 'password', maxlength: 72, placeholder: 'Password', 'aria-label': 'Password', autocomplete: reg ? 'new-password' : 'current-password' });
+      const submit = async (): Promise<void> => {
+        const u = user.value.trim();
+        const pw = pass.value;
+        const problem = reg ? usernameProblem(u) ?? passwordProblem(pw) : !u || !pw ? 'Enter your username and password.' : null;
+        if (problem) return fail(problem);
+        show(errLine, false);
+        go.disabled = true;
+        try {
+          if (reg) await acc.register(u, pw);
+          else await acc.login(u, pw);
+          this.show('ranked');
+        } catch (e) {
+          go.disabled = false;
+          fail(e);
+        }
+      };
+      pass.addEventListener('keydown', (e) => {
+        if ((e as KeyboardEvent).key === 'Enter') void submit();
+      });
+      const go = this.btn(reg ? 'Create Account' : 'Sign In', () => void submit(), 'primary');
+      body.replaceChildren(
+        h('p', { class: 'note' }, reg
+          ? 'Pick a username (3–16 letters, numbers or _) and a password of 8+ characters. Use a new password just for this game: there is no email, so a forgotten password cannot be reset.'
+          : 'Ranked matches are real players only. Your rating and rank are saved to your account.'),
+        h('div', { class: 'auth-form' }, user, pass, go),
+        h(
+          'p',
+          { class: 'note' },
+          reg ? 'Already have an account? ' : 'New here? ',
+          h('a', { href: '#', onclick: (e: Event) => { e.preventDefault(); this.authMode = reg ? 'signin' : 'register'; this.show('ranked'); } }, reg ? 'Sign in' : 'Create an account'),
+        ),
+      );
+      user.focus({ preventScroll: true });
+    };
+
+    const signedIn = (p: RankProfile): void => {
+      body.replaceChildren(
+        this.rankCard(p),
+        h('h3', {}, 'Find a ranked match'),
+        h('p', { class: 'note' }, 'Kickoff when every seat has a real player. Teams are balanced by rating. Leaving early counts as a loss.'),
+        this.segmented<number>(RANKED_TEAM_SIZES.map((n) => [n, `${n}v${n}`] as [number, string]), this.rankedSize, (v) => (this.rankedSize = v)),
+        h(
+          'div',
+          { class: 'row' },
+          this.btn('Sign out', () => void acc.logout().then(() => this.show('ranked')), 'back'),
+          this.btn('Find Ranked Match', () => o.ranked(this.rankedSize), 'primary'),
+        ),
+      );
+    };
+
+    if (!acc.signedIn) signedOut();
+    else {
+      if (acc.profile) signedIn(acc.profile);
+      else body.append(h('p', { class: 'note spinner' }, 'Loading your rank…'));
+      acc.refresh().then(
+        (p) => {
+          if (this.screen !== 'ranked') return;
+          if (p) signedIn(p);
+          else signedOut();
+        },
+        (e: unknown) => {
+          if (this.screen !== 'ranked') return;
+          if (!acc.signedIn) signedOut();
+          else if (!acc.profile) body.replaceChildren();
+          fail(e);
+        },
+      );
+    }
+
+    return h(
+      'div',
+      { class: 'panel wide ranked' },
+      h('h2', {}, 'Ranked'),
+      h('p', { class: 'note' }, 'Server ', h('code', {}, o.serverUrl()), ' (change it under Play Online → Server…)'),
+      errLine,
+      body,
+      h('div', { class: 'row' }, this.btn('Back', () => this.show('main'), 'back'), this.btn('Leaderboard', () => this.show('leaderboard'))),
+    );
+  }
+
+  private leaderboardScreen(): HTMLElement {
+    const acc = this.cb.online.account();
+    const list = h('div', {}, h('p', { class: 'note spinner' }, 'Loading…'));
+    const me = acc.profile?.username.toLowerCase();
+    acc.leaderboard().then(
+      ({ entries, persistent }) => {
+        const table = h('table', { class: 'stats leaderboard' });
+        table.append(h('tr', {}, h('th', {}, '#'), h('th', {}, 'Player'), h('th', {}, 'Rank'), h('th', {}, 'Rating'), h('th', {}, 'W–L')));
+        for (const e of entries) {
+          const rk = rankFor(e.rating, e.games);
+          table.append(
+            h(
+              'tr',
+              { class: e.username.toLowerCase() === me ? 'me' : '' },
+              h('td', {}, String(e.position)),
+              h('td', {}, e.username),
+              h('td', { style: `color:${rk.tier?.color ?? 'inherit'}` }, rk.label),
+              h('td', {}, String(e.rating)),
+              h('td', {}, `${e.wins}–${e.losses}`),
+            ),
+          );
+        }
+        list.replaceChildren(entries.length ? table : h('p', { class: 'note' }, `Nobody has finished their ${PLACEMENT_GAMES} placement matches yet.`));
+        if (!persistent) list.append(h('p', { class: 'note' }, 'This server has no database set up, so ranks reset when it restarts.'));
+      },
+      (e: unknown) => list.replaceChildren(h('p', { class: 'error' }, e instanceof Error ? e.message : String(e))),
+    );
+    return h(
+      'div',
+      { class: 'panel wide' },
+      h('h2', {}, 'Leaderboard'),
+      h('p', { class: 'note' }, TIERS.map((t) => t.name).join(' · ')),
+      list,
+      h('div', { class: 'row' }, this.btn('Back', () => this.show('ranked'), 'back')),
+    );
+  }
+}
+
+/** Colour of a rank label's tier ("Gold II" → gold). */
+function tierColor(label: string): string {
+  return TIERS.find((t) => label.startsWith(t.name))?.color ?? 'var(--muted, #9aa)';
 }
 
 export { DIFF_LABEL };

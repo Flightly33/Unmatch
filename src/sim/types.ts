@@ -210,6 +210,8 @@ export interface MatchConfig {
   difficulty: Difficulty;
   seed: number;
   goldenGoal: boolean;
+  /** Seconds of golden-goal overtime before the match ends as a draw (unset or 0 = no limit). */
+  overtimeLimit?: number;
 }
 
 export interface GoalInfo {

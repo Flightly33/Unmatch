@@ -261,13 +261,13 @@ changes, and the crowd recording is turned into a seamless loop at runtime. The 
 
 ## Testing
 
-- `npm test` runs 71 tests. 47 are simulation tests covering ball physics (bounce decay, rolling
+- `npm test` runs 79 tests. 47 are simulation tests covering ball physics (bounce decay, rolling
   distance, walls, posts, crossbar, curve, a fuzz test that the ball never leaves the arena),
   movement (acceleration curves, braking steps, cut classes, arcs, the sprint reversal pivot,
   no diagonal bonus, Surge, low stamina weakening but never disabling), possession
   (including about-faces and sprint reversals), shots,
   passes, curve and curled shots, push ball, rainbow flick, jump kick, tackles, slides,
-  volleys, keeper catches and role changes, match flow and golden goal, determinism, and
+  volleys, keeper catches and role changes, match flow and golden goal (and its optional time limit), determinism, and
   complete bot-vs-bot matches (1v1, 2v2, 5v5, and 3v3 at all three difficulties)
   checked for stuck balls, escapes, NaNs and bots that never shoot or pass. The rest cover:
   - the Simple control mapping;
@@ -275,6 +275,10 @@ changes, and the crowd recording is turned into a seamless loop at runtime. The 
   - prediction (within 1 cm of the server when other inputs are known);
   - a real server with SDK clients (quick match, private codes, outdated clients refused,
     inputs moving a player, a leaver replaced by a bot, drop and reconnect);
+  - ranked play: rank tiers and rating maths, password hashing, the accounts API (sign-up,
+    duplicate names, wrong passwords, sign-out), ranked rooms refusing signed-out players
+    and double queueing, a full 1v1 recorded on the server, and a leaver's penalty. Set
+    `TEST_DATABASE_URL` to run these against a real Postgres instead of memory;
   - the sample loader (silence trimming, the seamless crowd loop) and that every sound file
     the game asks for exists, with credits.
 - `npm run test:e2e` boots the game in headless Chromium and plays through it:
@@ -387,8 +391,13 @@ multiplayer server (below). School and office networks sometimes block `netlify.
 
 ## Multiplayer
 
-The server is a small Node process (`server/`). Browsers find it at a public address: no
-accounts, keys or secrets are involved, and none are in the frontend.
+The server is a small Node process (`server/`). Browsers find it at a public address. No
+keys or secrets are in the frontend. The only secret is the optional ranked database address,
+and it lives in the server host's settings (see **Ranked** below).
+
+**Deploying the game to Netlify does not deploy or update the server.** They are separate:
+after changing server code, redeploy the server too (on Render: **Manual Deploy → Deploy
+latest commit**, or push to the branch it watches).
 
 ### Option 1: one container for everything (simplest)
 
@@ -421,6 +430,54 @@ Host the server as in Option 1, then point the Netlify game at it in one of thre
 The drag-and-drop zip has no server address baked in. Use the second or third way, or rebuild
 with the variable set.
 
+### Ranked (accounts, ratings, leaderboard)
+
+**Ranked** on the main menu is online play against real people only:
+
+- Sign in with a username and password. There is no email, and nothing else is collected.
+- Queue for 1v1, 2v2 or 3v3. A ranked match kicks off only when every seat holds a signed-in
+  person. Bots never fill seats. Teams are balanced by rating.
+- Matches are always 3 minutes. A tie goes to golden goal for up to 2 minutes, then it's a
+  draw.
+- Winning raises your rating and losing lowers it (Elo: beating stronger players is worth
+  more). Your first 5 matches are placements and move your rating faster.
+- Leaving before the final whistle counts as a loss of at least 20.
+- Tiers: Bronze, Silver, Gold, Platinum, Diamond, Champion (three divisions each), then
+  Legend. The leaderboard lists the top 50 players who have finished placements.
+
+The server keeps results; the browser can't change them. Passwords are hashed with scrypt.
+The browser keeps only a random sign-in token, and the server stores only a hash of it.
+
+**Without a database, ranks are wiped whenever the server restarts.** That's fine for trying
+it out. Free Render servers restart often, so for real use add a free Postgres database:
+
+1. Create a free Postgres database at a hosted provider. [Neon](https://neon.tech) works with
+   the default settings. Copy its **connection string**
+   (`postgresql://user:password@host/dbname?sslmode=require`).
+2. In Render, open your Unmatch server → **Environment** → **Add Environment Variable**:
+   `DATABASE_URL` = that connection string. **Never** put it in the game's files, `.env`
+   for Vite, or Netlify settings. Anything there is visible to every player.
+3. Save. Render redeploys the server. The game's tables are created on first start.
+4. Check `https://your-server.onrender.com/health`. It should say `"ranked":"database"`.
+   `"memory"` means `DATABASE_URL` isn't set.
+
+If the server log shows a certificate error such as `self-signed certificate in certificate
+chain` (some providers' connection poolers, e.g. Supabase's, use their own certificate
+authority), add `DATABASE_SSL=no-verify`. The connection stays encrypted but the certificate
+isn't checked. `DATABASE_SSL=off` is only for a database on the same private network or
+machine.
+
+**Ranked limits:**
+
+- A forgotten password can't be reset, because there is no email. The sign-up screen says to
+  use a password made just for this game. To reset one, an admin edits the database.
+- Usernames are not checked for rude words.
+- Matchmaking doesn't group players by rating: whoever queues for the same size plays
+  together, and the teams are balanced. With few players that's the only way to get games.
+- Ranked needs enough people online at once to fill a room (2 for 1v1, 6 for 3v3).
+- If someone leaves mid-match, a bot takes their seat so the match can finish. The leaver's
+  loss is recorded at once. Everyone else is rated on the final score.
+
 ### Server settings and safety
 
 | Variable | Default | Purpose |
@@ -429,6 +486,9 @@ with the variable set.
 | `STATIC_DIR` | `dist` | Built client to serve (`off` to disable) |
 | `ALLOWED_ORIGINS` | any | Comma-separated sites allowed to use the server, e.g. `https://your-site.netlify.app`. Other sites' pages get CORS refusals and their sockets get HTTP 403 |
 | `MAX_ROOMS` | `50` | Cap on simultaneous rooms (each match costs a little CPU) |
+| `DATABASE_URL` | none | **Secret.** Postgres connection string for ranked accounts. Set it in the server host's environment settings only. Unset means ranks are kept in memory and reset on restart |
+| `DATABASE_SSL` | `verify` | `no-verify` for providers with their own certificate authority, `off` for a local database. Overrides `sslmode` in the URL |
+| `TRUST_PROXY` | `1` | Proxy hops in front of the server (Render, Fly: 1). Used so the sign-in rate limits see real visitor addresses. Use `0` when nothing sits in front |
 
 The server never trusts the client:
 
@@ -443,7 +503,8 @@ The server never trusts the client:
 
 - It is a single process, and rooms live in memory. A restart ends running matches, and
   clients reconnect to an empty server.
-- There is no per-IP rate limit on joining, and room codes (5 characters, about 33 million
+- Sign-up (30 per hour per address) and sign-in (30 per 10 minutes per address, 10 per
+  username) are rate-limited. Joining rooms isn't, and room codes (5 characters, about 33 million
   combinations) are the only protection for private rooms. That's fine for casual play, not
   for anything competitive.
 - Over plain WebSockets a lost packet stalls the stream briefly (TCP), which can show as a

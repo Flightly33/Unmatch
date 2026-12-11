@@ -16,12 +16,15 @@ import {
   type RoomSettings,
   type Welcome,
 } from '../../net/protocol';
+import { RANKED_ROOM, type RankResult } from '../../net/ranks';
 
 export interface NetEvents {
   lobby(state: LobbyState): void;
   match(start: MatchStart): void;
   snapshot(bytes: Uint8Array): void;
   notice(text: string): void;
+  /** Ranked: your rating change after the match (sent by the server). */
+  rankResult(r: RankResult): void;
   dropped(): void;
   reconnected(): void;
   /** The room is gone for good (left, kicked, server shut down, reconnection failed). */
@@ -59,6 +62,11 @@ export class NetClient {
     this.attach(await this.client.joinOrCreate(ROOM_NAME, this.opts({ teamSize, private: false })));
   }
 
+  /** Ranked queue: joins (or opens) a ranked room of this size with the sign-in token. */
+  async ranked(teamSize: number, token: string): Promise<void> {
+    this.attach(await this.client.joinOrCreate(RANKED_ROOM, this.opts({ teamSize, token })));
+  }
+
   async createRoom(s: RoomSettings): Promise<void> {
     this.attach(await this.client.create(ROOM_NAME, this.opts({ ...s, private: s.private })));
   }
@@ -83,6 +91,7 @@ export class NetClient {
     });
     room.onMessage(MSG.match, (m: MatchStart) => this.ev.match(m));
     room.onMessage(MSG.snapshot, (b: Uint8Array) => this.ev.snapshot(b));
+    room.onMessage(MSG.rankResult, (r: RankResult) => this.ev.rankResult(r));
     room.onMessage(MSG.notice, (n: { text?: string }) => {
       if (typeof n?.text === 'string') this.ev.notice(n.text);
     });

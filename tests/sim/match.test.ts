@@ -70,4 +70,15 @@ describe('match flow', () => {
     expect(w2.match.phase).toBe('ended');
     expect(w2.match.winner).toBe(1);
   });
+
+  it('an overtime limit ends a still-tied match as a draw', () => {
+    const w = makeWorld(1, 1, { duration: 1, overtimeLimit: 2 });
+    w.match.phase = 'playing';
+    run(w, 60 * 1 + 5);
+    expect(w.match.overtime).toBe(true);
+    w.match.phase = 'playing';
+    run(w, 60 * 2 + 5);
+    expect(w.match.phase).toBe('ended');
+    expect(w.match.winner).toBe(-1);
+  });
 });
