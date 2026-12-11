@@ -159,6 +159,21 @@ export const CLIPS = {
     [0.7, { upperArmL: [0.3, 2.7], foreArmL: [0.3], upperArmR: [0.2, 2.9], foreArmR: [0.3], thighL: [0.3, 0.25], shinL: [0.6], thighR: [0.3], shinR: [0.5], spine: [0.1], root: { h: 0.07, roll: 1.42 } }],
     [1, { upperArmL: [0.6, 2.2], foreArmL: [0.5], upperArmR: [0.5, 2.4], foreArmR: [0.5], thighL: [0.4, 0.15], shinL: [0.8], thighR: [0.4], shinR: [0.7], spine: [0.15], root: { h: 0.06, roll: 1.48 } }],
   ]),
+  // Forward smother: drop low and spread flat onto the ball, arms gathering it in.
+  gkSmother: clip(false, [
+    [0, { upperArmL: [1.0, 0.35], foreArmL: [0.5], upperArmR: [1.0, 0.35], foreArmR: [0.5], thighL: [0.7], shinL: [1.1], footL: [-0.2], thighR: [0.55], shinR: [0.9], spine: [0.45], neck: [-0.3], root: { h: -0.2, pitch: 0.3 } }],
+    [0.3, { upperArmL: [2.6, 0.3], foreArmL: [0.15], upperArmR: [2.6, 0.3], foreArmR: [0.15], thighL: [0.2], shinL: [0.5], footL: [0.3], thighR: [0.1], shinR: [0.3], footR: [0.3], spine: [0.1], neck: [-0.6], root: { h: -0.1, pitch: 1.15, fwd: 0.35 } }],
+    [0.6, { upperArmL: [2.3, 0.45], foreArmL: [0.9], upperArmR: [2.3, 0.45], foreArmR: [0.9], thighL: [0.15], shinL: [0.35], footL: [0.4], thighR: [0.25], shinR: [0.6], footR: [0.3], spine: [0.15], neck: [-0.5], root: { h: -0.42, pitch: 1.35, fwd: 0.45 } }],
+    [1, { upperArmL: [2.1, 0.5], foreArmL: [1.2], upperArmR: [2.1, 0.5], foreArmR: [1.2], thighL: [0.3], shinL: [0.7], footL: [0.3], thighR: [0.45], shinR: [1.0], footR: [0.2], spine: [0.25], neck: [-0.4], root: { h: -0.45, pitch: 1.38, fwd: 0.45 } }],
+  ]),
+  // Set jump: load, spring up with both hands high, pull the ball into the chest, land.
+  gkJump: clip(false, [
+    [0, { upperArmL: [0.6, 0.45], foreArmL: [0.6], upperArmR: [0.6, 0.45], foreArmR: [0.6], thighL: [0.75], shinL: [1.25], footL: [-0.35], thighR: [0.75], shinR: [1.25], footR: [-0.35], spine: [0.35], root: { h: -0.22 } }],
+    [0.3, { upperArmL: [2.9, 0.22], foreArmL: [0.15], upperArmR: [2.9, 0.22], foreArmR: [0.15], thighL: [0.1], shinL: [0.25], footL: [0.45], thighR: [0.25], shinR: [0.5], footR: [0.4], spine: [-0.12], neck: [-0.35], root: { h: 0.02 } }],
+    [0.65, { upperArmL: [1.5, 0.3], foreArmL: [1.6], upperArmR: [1.5, 0.3], foreArmR: [1.6], thighL: [0.35], shinL: [0.6], footL: [0.2], thighR: [0.45], shinR: [0.8], footR: [0.2], spine: [0.15], neck: [-0.1], root: { h: -0.02 } }],
+    [0.85, { upperArmL: [1.0, 0.3], foreArmL: [1.7], upperArmR: [1.0, 0.3], foreArmR: [1.7], thighL: [0.65], shinL: [1.1], footL: [-0.3], thighR: [0.6], shinR: [1.05], footR: [-0.3], spine: [0.3], root: { h: -0.2 } }],
+    [1, { upperArmL: [0.7, 0.35], foreArmL: [1.2], upperArmR: [0.7, 0.35], foreArmR: [1.2], thighL: [0.35], shinL: [0.6], thighR: [0.35], shinR: [0.6], spine: [0.2], root: { h: -0.1 } }],
+  ]),
   gkThrow: clip(true, [
     [0, { upperArmL: [0.9, 0.35], foreArmL: [0.4], upperArmR: [-0.9, 1.5, 0.3], foreArmR: [1.3], thighL: [0.35], shinL: [0.45], thighR: [-0.25], shinR: [0.35], spine: [-0.12, 0.45], root: { h: -0.03 } }],
     [1, { upperArmL: [0.2, 0.5], foreArmL: [0.5], upperArmR: [1.5, 0.55], foreArmR: [0.2], thighL: [0.45], shinL: [0.5], thighR: [-0.35], shinR: [0.4], spine: [0.2, -0.3], root: { h: -0.05, fwd: 0.1 } }],

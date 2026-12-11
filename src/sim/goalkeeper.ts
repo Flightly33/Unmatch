@@ -58,14 +58,32 @@ export function keeperHands(w: World, p: PlayerState): boolean {
   const fz = Math.cos(p.yaw);
   let ax: number, ay: number, az: number, bx: number, by: number, bz: number, rad: number;
   const diving = p.action === 'gkDive';
-  if (diving) {
+  if (diving && p.actionVariant === 4) {
+    // Set jump: both hands above the head, a touch in front.
+    ax = p.pos.x + fx * 0.2;
+    ay = p.pos.y + 1.55;
+    az = p.pos.z + fz * 0.2;
+    bx = p.pos.x + fx * 0.3;
+    by = p.pos.y + GK.reachHeight + 0.25;
+    bz = p.pos.z + fz * 0.3;
+    rad = GK.handRadius;
+  } else if (diving && p.actionVariant === 3) {
+    // Smother: body and arms flat along the ground toward the ball.
+    ax = p.pos.x - p.actionDirX * 0.2;
+    ay = R + 0.12;
+    az = p.pos.z - p.actionDirZ * 0.2;
+    bx = p.pos.x + p.actionDirX * 1.15;
+    by = R + 0.15;
+    bz = p.pos.z + p.actionDirZ * 1.15;
+    rad = 0.48;
+  } else if (diving) {
     ax = p.pos.x;
     ay = p.pos.y + 0.55;
     az = p.pos.z;
-    bx = ax + p.actionDirX * 1.3;
+    bx = ax + p.actionDirX * GK.diveArm * 1.2;
     by = ay + 0.2 + (p.actionVariant === 2 ? 0.45 : 0);
-    bz = az + p.actionDirZ * 1.3;
-    rad = 0.44;
+    bz = az + p.actionDirZ * GK.diveArm * 1.2;
+    rad = 0.46;
   } else {
     ax = p.pos.x + fx * 0.28;
     ay = p.pos.y + 0.5;

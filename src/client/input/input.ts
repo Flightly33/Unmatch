@@ -27,6 +27,8 @@ export class InputManager {
   private readonly oneShots = new Set<string>();
   enabled = false;
   mouseSensitivity = 1;
+  /** Send the shift-lock bit: the body faces the camera. */
+  shiftLock = true;
   padSensitivity = 1;
   invertY = false;
   /** Set while a rebinding prompt is open so keys are captured there instead. */
@@ -322,6 +324,7 @@ export class InputManager {
     const raw = this.curve.map(held, this.prevRaw);
     this.prevRaw = held;
     inp.buttons = this.scheme === 'simple' && ctx ? this.simple.map(raw, ctx) : raw;
+    if (this.shiftLock) inp.buttons |= BTN.LOCK;
     this.latched = 0;
   }
 

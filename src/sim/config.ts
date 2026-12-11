@@ -104,6 +104,23 @@ export const MOVE = {
   pushOffAccel: 9,
   pushOffTime: 0.28,
   facingTurnRate: 15,
+
+  // ---- Shift lock (people playing with a camera): the body always faces the camera, A/S/D
+  //      side-step and backpedal, and the run is steered as a velocity vector: firm stops,
+  //      grippy changes of direction at jog speed, wider arcs at a sprint.
+  /** How fast the body swings to the camera heading (rad/s). */
+  lockTurnRate: 24,
+  /** Sideways grip (m/s²) from standing to full sprint. */
+  lockGripLow: 34,
+  lockGripHigh: 13,
+  /** Braking against the run with the stick held the other way. */
+  lockReverseLow: 30,
+  lockReverseHigh: 19,
+  /** Speed share when backpedalling / side-stepping under shift lock. */
+  lockBackMul: 0.8,
+  lockStrafeMul: 0.95,
+  /** Sprint only with the stick at most this far off facing (cosine). */
+  lockSprintCos: 0.55,
   /** Facing in the close-control stance follows the camera at this rate. */
   dribbleFacingRate: 10,
 
@@ -166,6 +183,9 @@ export const CONTROL = {
   bodyReach: 0.64,
   stanceReachBonus: 0.22,
   maxHeight: 0.8,
+  /** A slow ball (relative speed below chestMaxRel) can be controlled up to chest height. */
+  chestHeight: 1.5,
+  chestMaxRel: 1.5,
   /** Relative speed above which the ball deflects instead of being controlled. */
   maxRelSpeed: 11.5,
   stanceMaxRelSpeed: 15,
@@ -281,8 +301,24 @@ export const GK = {
   diveCatchSpeed: 16,
   handRadius: 0.5,
   reachHeight: 2.25,
+  /** Default sideways dive push; with a shot coming it is set from the distance instead. */
   diveSpeed: 6.6,
-  diveCooldown: 1.2,
+  diveMinSpeed: 3.6,
+  diveMaxSpeed: 7.8,
+  /** Reach of the arms beyond the body along the dive (m). */
+  diveArm: 1.15,
+  /** Light assist: most a dive line bends toward the ball's path (rad, ~12 degrees). */
+  diveAssist: 0.21,
+  diveCooldown: 1.0,
+  /** Forward smother at the feet. */
+  smotherSpeed: 7.2,
+  smotherRange: 3.2,
+  smotherDur: 0.5,
+  /** Vertical set jump (no stick). */
+  jumpSpeed: 3.7,
+  jumpDur: 0.8,
+  /** Back on the feet after a dive. */
+  getupDur: 0.34,
   maxHold: 6,
   puntMin: 20,
   puntMax: 30,

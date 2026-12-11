@@ -4,7 +4,7 @@
 // match playing behind the main menu.
 
 import * as THREE from 'three';
-import { attackSign, DT, MOVE, surgeLevel, type SimEvent, type World } from '../sim';
+import { aimTarget, attackSign, DT, findPassTarget, makeInput, MOVE, surgeLevel, type SimEvent, type World } from '../sim';
 import { AudioEngine } from './audio/audio';
 import { BRAND } from './branding';
 import { GameSession, SNAP_STRIDE, type PlaySession, type SessionOptions } from './game/session';
@@ -81,6 +81,7 @@ export class App {
   private moveDebug: import('./ui/moveDebug').MoveDebug | null = null;
   private readonly aimO = new THREE.Vector3();
   private readonly aimD = new THREE.Vector3();
+  private readonly aimProbe = makeInput();
   private readonly tmpFoot = new THREE.Vector3();
   private readonly projV = new THREE.Vector3();
   private readonly camFwd = new THREE.Vector3();
@@ -140,6 +141,7 @@ export class App {
         },
         startMatch: (s) => this.startMatch(s),
         startFreeplay: (k) => this.startFreeplay(k),
+        startKeeperPractice: () => this.startKeeperPractice(),
         resume: () => this.resume(),
         restart: () => this.restart(),
         quitToMenu: () => this.toMenu(),
@@ -267,7 +269,8 @@ export class App {
     this.hud.setVisible(true);
     this.input.enabled = true;
     this.input.requestPointerLock();
-    if (opts.mode === 'freeplay') this.hud.banner('FREE PLAY', 'B ball · N cross · H controls', 'info', 2200);
+    if (opts.keeperDrill) this.hud.banner('KEEPER PRACTICE', 'Shuffle with A/D · dive with a direction · H controls', 'info', 2600);
+    else if (opts.mode === 'freeplay') this.hud.banner('FREE PLAY', 'B ball · N cross · H controls', 'info', 2200);
     // Shown under the first countdown instead of a separate KICK OFF banner, which used to
     // push the countdown back so that GO! appeared after play had already started.
     this.kickoffNote = opts.mode === 'match' ? `${BRAND.teams[0].name} vs ${BRAND.teams[1].name}` : '';
@@ -275,6 +278,10 @@ export class App {
 
   startMatch(s: MatchSetup): void {
     this.beginPlay({ mode: 'match', teamSize: s.teamSize, difficulty: s.difficulty, duration: s.duration, freeplayKeeper: false, playerName: this.settings.playerName });
+  }
+
+  startKeeperPractice(): void {
+    this.beginPlay({ mode: 'freeplay', teamSize: 3, difficulty: 'pro', duration: 0, freeplayKeeper: false, keeperDrill: true, playerName: this.settings.playerName });
   }
 
   startFreeplay(keeper: boolean): void {
@@ -494,6 +501,7 @@ export class App {
     this.input.setBindings(s.bindings);
     this.input.scheme = s.controlScheme;
     this.input.mouseSensitivity = s.mouseSensitivity;
+    this.input.shiftLock = s.shiftLock;
     this.input.padSensitivity = s.gamepadSensitivity;
     this.input.invertY = s.invertY;
     this.camRig.distance = s.cameraDistance;
@@ -555,7 +563,7 @@ export class App {
     }
     if (this.input.consume('ballCam')) this.camRig.ballCam = !this.camRig.ballCam;
     if (this.input.consume('toggleHelp')) this.hud.helpVisible = !this.hud.helpVisible;
-    if (s instanceof GameSession && s.opts.mode === 'freeplay' && playing) {
+    if (s instanceof GameSession && s.opts.mode === 'freeplay' && !s.drill && playing) {
       if (this.input.consume('practiceBall')) s.practiceBall();
       if (this.input.consume('practiceCross')) s.practiceCross();
     } else {
@@ -596,6 +604,14 @@ export class App {
       });
       s.drainEvents(this.events);
       this.handleEvents(this.events);
+      const drill = s instanceof GameSession ? s.drill : null;
+      if (drill) {
+        for (const r of drill.results) {
+          const head = r.kind === 'save' ? 'Saved' : r.kind === 'goal' ? 'Goal' : 'Off target';
+          this.toasts.show(`Shot ${r.round}: ${head} · ${r.saves} saved, ${r.goals} conceded`);
+        }
+        drill.results.length = 0;
+      }
       if (s.ballTeleported) this.ballView.resetTrail();
     }
     this.handlePhase(w);
@@ -658,6 +674,8 @@ export class App {
       shakeEnabled: this.settings.cameraShake,
       vel: me ? me.vel : undefined,
       orbitTarget,
+      keeper: !!me && me.isGK && !(b.owner === me.id && b.held),
+      shoulder: this.settings.shiftLock,
     });
 
     // Atmosphere.
@@ -686,6 +704,8 @@ export class App {
           ballCam: this.camRig.ballCam,
           gamepad: this.input.gamepadConnected,
           net: s.online ? { ping: this.net?.ping ?? 0, reconnecting: !this.net || this.net.dropped } : null,
+          passTarget: this.passTargetFor(w, me),
+          drill: s instanceof GameSession && s.drill ? { round: s.drill.round, saves: s.drill.saves, goals: s.drill.goals } : null,
         },
         now,
       );
@@ -693,6 +713,23 @@ export class App {
     this.moveDebug?.update(s.humanId >= 0 ? w.players[s.humanId] : undefined, s.online, dtReal);
 
     this.renderer.render();
+  }
+
+  /**
+   * The teammate a ground pass would go to right now (the pass assist's pick from the current
+   * aim), so the HUD can mark them before the button is pressed. -1 when not on the ball.
+   */
+  private passTargetFor(w: World, me: World['players'][number] | undefined): number {
+    if (!me || w.ball.owner !== me.id || w.ball.held) return -1;
+    const a = this.aimProbe;
+    a.aimOX = this.aimO.x;
+    a.aimOY = this.aimO.y;
+    a.aimOZ = this.aimO.z;
+    a.aimDX = this.aimD.x;
+    a.aimDY = this.aimD.y;
+    a.aimDZ = this.aimD.z;
+    const hit = aimTarget(w, a);
+    return findPassTarget(w, me, hit.x, hit.z)?.id ?? -1;
   }
 
   private project(x: number, y: number, z: number, width: number, height: number): ScreenPoint {

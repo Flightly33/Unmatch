@@ -6,6 +6,6 @@ export { arenaForTeamSize, attackSign, ownGoalZ, inBox, raycastArena, wallDistan
 export type { ArenaDims } from './arena';
 export { BallPath, predictBall } from './predict';
 export { createWorld, cloneWorld, stepWorld, makeInput, NEUTRAL_INPUT, DEFAULT_CONFIG } from './world';
-export { aimTarget } from './kick';
+export { aimTarget, findPassTarget } from './kick';
 export { isBusy } from './actions';
 export { accelAt, brakeAt, freshness, surgeLevel } from './player';

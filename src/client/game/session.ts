@@ -18,6 +18,7 @@ import { AIController } from '../../sim/ai/controller';
 import { placeBall } from '../../sim/ball';
 import { solveLaunch } from '../../sim/solve';
 import { BRAND } from '../branding';
+import { KeeperDrill } from './keeperDrill';
 
 export interface SessionOptions {
   mode: GameMode;
@@ -27,6 +28,8 @@ export interface SessionOptions {
   duration: number;
   /** Free play: add an AI goalkeeper in the far goal. */
   freeplayKeeper: boolean;
+  /** Free play: Keeper Practice (you in goal, a bot striker shooting). */
+  keeperDrill?: boolean;
   /** Attract mode: bots only, nobody controlled. */
   spectate?: boolean;
   seed?: number;
@@ -68,6 +71,8 @@ export class GameSession implements PlaySession {
   timeScale = 1;
   /** Set when the ball teleported this frame (kickoff reset / respawn) so trails reset. */
   ballTeleported = false;
+  /** Keeper Practice drill, when running. */
+  readonly drill: KeeperDrill | null = null;
 
   constructor(opts: SessionOptions) {
     this.opts = opts;
@@ -76,7 +81,10 @@ export class GameSession implements PlaySession {
     const names = [...BRAND.botNames];
     let ni = seed % names.length;
     const botName = (): string => names[ni++ % names.length]!;
-    if (opts.mode === 'freeplay') {
+    if (opts.mode === 'freeplay' && opts.keeperDrill) {
+      roster.push({ team: 0, name: opts.playerName, number: 1, isBot: false });
+      roster.push({ team: 1, name: botName(), number: 9, isBot: true });
+    } else if (opts.mode === 'freeplay') {
       roster.push({ team: 0, name: opts.playerName, number: 10, isBot: false });
       if (opts.freeplayKeeper) roster.push({ team: 1, name: botName(), number: 1, isBot: true });
     } else {
@@ -102,6 +110,10 @@ export class GameSession implements PlaySession {
     this.humanId = opts.spectate ? -1 : 0;
     this.ai = new AIController(opts.difficulty, seed ^ 0x5bd1e995);
     if (opts.mode === 'freeplay' && opts.freeplayKeeper) this.ai.perception.forcedKeeper[1] = 1;
+    if (opts.mode === 'freeplay' && opts.keeperDrill) {
+      this.drill = new KeeperDrill(0, 1);
+      this.drill.placeKeeper(this.world);
+    }
     for (let i = 0; i < this.world.players.length; i++) this.inputs.push(makeInput());
     this.prev = new Float32Array(this.world.players.length * SNAP);
     this.cur = new Float32Array(this.world.players.length * SNAP);
@@ -139,13 +151,15 @@ export class GameSession implements PlaySession {
       this.prevBall.set(this.curBall);
       if (fillHuman && this.humanId >= 0) fillHuman(this.inputs[this.humanId]!);
       this.ai.update(this.world, this.inputs);
+      const drillTeleport = this.drill ? this.drill.beforeStep(this.world, this.inputs, DT) : false;
       const before = this.world.match.phase;
       stepWorld(this.world, this.inputs);
+      this.drill?.afterStep(this.world, this.world.events);
       for (const e of this.world.events) this.pending.push(e);
       this.capture(this.cur, this.curBall);
       const dx = this.curBall[0]! - this.prevBall[0]!;
       const dz = this.curBall[2]! - this.prevBall[2]!;
-      if (dx * dx + dz * dz > 9 || (before !== 'kickoff' && this.world.match.phase === 'kickoff')) {
+      if (drillTeleport || dx * dx + dz * dz > 9 || (before !== 'kickoff' && this.world.match.phase === 'kickoff')) {
         this.ballTeleported = true;
         // Don't interpolate across a teleport.
         this.prev.set(this.cur);

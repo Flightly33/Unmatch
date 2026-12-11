@@ -8,10 +8,10 @@ Kicks, touches, bounces and the crowd murmur are public-domain (CC0) recordings 
 through [Openverse](https://openverse.org); every other sound is synthesized. See
 [Art and audio](#art-and-audio).
 
-> **Status:** playable and tested against AI (Quick Match, Bot Match 1v1–5v5, Free Play) and
+> **Status:** playable and tested against AI (Quick Match, Bot Match 1v1–5v5, Free Play, Keeper Practice) and
 > **online** (quick match or private rooms with a code, 1v1–5v5, bots fill empty seats). Online
 > play needs the included Node server running somewhere (see [Multiplayer](#multiplayer)).
-> Special abilities, Goalkeeper Training, customization and replays are **not built yet**. The
+> Special abilities, customization and replays are **not built yet**. The
 > menus only offer what works. See [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) for the
 > stage-by-stage checklist.
 
@@ -66,7 +66,7 @@ there, and **H** in game shows the current keys.
 | Pass (tap) · hold with the ball: lob | Right mouse | RB |
 | Sprint | Left Shift | LT |
 | Jump · with the ball: flick it up · in the air: Shoot for a jump kick | Space | A / Cross |
-| Slide tackle · with the ball: rainbow flick · as keeper: dive | C | B / Circle |
+| Slide tackle · with the ball: rainbow flick · as keeper: dive (see below) | C | B / Circle |
 | Surge (a short burst of speed) · with the ball: push it ahead and surge after it | E | X / Square |
 | Defensive stance (hold) · with the ball: close control | Q | LB or L3 |
 | Ball camera | V | R3 |
@@ -105,6 +105,30 @@ release Shoot. With the ball at your feet, the slide key does a rainbow flick: i
 ball up your back and over your head to drop a few metres ahead. Turning, even a full
 about-face, swings the ball around you instead of losing it. Whoever is deepest in their own box becomes the keeper
 automatically and gets the gloves and keeper dives. A draw at full time goes to golden goal.
+
+**Shift lock (on by default).** Your player always faces where the camera looks, and the
+camera sits just over the right shoulder, so you always see their back. A/D strafe, S
+backpedals (a little slower), and sprinting only works roughly forward. Stops and direction
+changes are quick and grippy. Turn it off in **Settings → Gameplay → Shift lock** to go back
+to turning toward the direction you run.
+
+**Goalkeeping.** In goal you shuffle sideways along the line at full speed while facing the
+play, and the camera pulls in lower with a wider view. The dive key (C in Simple, R in
+Advanced) does a different save depending on the stick:
+- sideways: a full-stretch dive. It is low, mid or high depending on where the ball will
+  cross. It covers just the distance needed (up to about 3.5 m), and the line bends slightly
+  toward the shot. That is a light assist: you still have to read it and time it.
+- forward: a smother, sliding out at the attacker's feet to claim a loose ball.
+- no direction: a jump catch on the spot. You land on your feet, ready again.
+
+The keeper gets up quickly after a dive, and the dive cooldown is 1 s. **Keeper Practice**
+(main menu) puts you in goal against a striker who shoots round after round from 11–20 m:
+corners, near post, far post, and curlers later on. Shots get harder as you go, and a panel
+counts your saves and goals conceded.
+
+**Passing.** With the ball, the teammate a pass would go to gets a **PASS ▸** name tag, so you
+know who receives it before you press the button. The pass assist picks the teammate closest
+to your aim within about 24 degrees and leads a running teammate.
 
 **How movement works.** Players have momentum. They take a moment to reach full speed, and
 letting go of the stick brakes them over a few steps instead of stopping dead. Small direction
@@ -261,16 +285,20 @@ changes, and the crowd recording is turned into a seamless loop at runtime. The 
 
 ## Testing
 
-- `npm test` runs 79 tests. 47 are simulation tests covering ball physics (bounce decay, rolling
+- `npm test` runs 92 tests. 59 are simulation tests covering ball physics (bounce decay, rolling
   distance, walls, posts, crossbar, curve, a fuzz test that the ball never leaves the arena),
   movement (acceleration curves, braking steps, cut classes, arcs, the sprint reversal pivot,
   no diagonal bonus, Surge, low stamina weakening but never disabling), possession
   (including about-faces and sprint reversals), shots,
   passes, curve and curled shots, push ball, rainbow flick, jump kick, tackles, slides,
-  volleys, keeper catches and role changes, match flow and golden goal (and its optional time limit), determinism, and
+  volleys, keeper catches and role changes, keeper dives (a timed side dive saves a corner shot
+  that otherwise goes in, dive speed scales with distance, the set jump lands on its feet, the
+  smother claims a loose ball, the sideways shuffle), shift lock (backpedal and strafe facing,
+  stopping distance, quick reversals, keeping the ball while strafing), match flow and golden goal (and its optional time limit), determinism, and
   complete bot-vs-bot matches (1v1, 2v2, 5v5, and 3v3 at all three difficulties)
   checked for stuck balls, escapes, NaNs and bots that never shoot or pass. The rest cover:
   - the Simple control mapping;
+  - Keeper Practice (an idle keeper concedes most shots; a keeper who dives saves clearly more);
   - the network codec (exact round trips, hostile input repair);
   - prediction (within 1 cm of the server when other inputs are known);
   - a real server with SDK clients (quick match, private codes, outdated clients refused,
@@ -397,7 +425,10 @@ and it lives in the server host's settings (see **Ranked** below).
 
 **Deploying the game to Netlify does not deploy or update the server.** They are separate:
 after changing server code, redeploy the server too (on Render: **Manual Deploy → Deploy
-latest commit**, or push to the branch it watches).
+latest commit**; on Railway: push to the branch it watches or **Redeploy**). When the network
+protocol changes (`PROTOCOL_VERSION` in `src/net/protocol.ts`, now **4** for shift lock), the
+server refuses clients with a different version, so redeploy **both** the site and the server
+or online play reports that the game is out of date.
 
 ### Option 1: one container for everything (simplest)
 

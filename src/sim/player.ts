@@ -162,6 +162,72 @@ function directionFactor(p: PlayerState, wx: number, wz: number): number {
   return c >= 0 ? lerp(MOVE.strafeMul, 1, c) : lerp(MOVE.strafeMul, MOVE.backpedalMul, -c);
 }
 
+/** Shift-lock speed share by stick direction relative to facing. */
+function lockDirectionFactor(p: PlayerState, wx: number, wz: number): number {
+  const c = wx * Math.sin(p.yaw) + wz * Math.cos(p.yaw);
+  // Keepers shuffle along the line at full speed.
+  const side = p.isGK ? 1 : MOVE.lockStrafeMul;
+  return c >= 0 ? lerp(side, 1, c) : lerp(side, MOVE.lockBackMul, -c);
+}
+
+/**
+ * Shift-lock steering: velocity moves toward the stick target as a vector. The part along
+ * the current run accelerates (with the usual speed curve) or brakes; the sideways part is
+ * limited by grip, which falls with speed, so sprints still arc and jogs turn on a dime.
+ */
+function steerLocked(p: PlayerState, mx: number, mz: number, mag: number, target: number, s: number, control: number, agile: boolean, surge: number, dt: number): void {
+  const M = MOVE;
+  const tx = mag > 0.05 ? (mx / mag) * target : 0;
+  const tz = mag > 0.05 ? (mz / mag) * target : 0;
+  let ux: number, uz: number;
+  if (s > 0.3) {
+    ux = p.vel.x / s;
+    uz = p.vel.z / s;
+  } else if (mag > 0.05) {
+    ux = mx / mag;
+    uz = mz / mag;
+  } else {
+    ux = Math.sin(p.yaw);
+    uz = Math.cos(p.yaw);
+  }
+  const dvx = tx - p.vel.x;
+  const dvz = tz - p.vel.z;
+  const par = dvx * ux + dvz * uz;
+  const px = dvx - par * ux;
+  const pz = dvz - par * uz;
+  const sn = clamp(s / M.sprintSpeed, 0, 1);
+  let parStep: number;
+  if (par >= 0) {
+    let acc = (agile ? M.agileAccel : accelAt(s)) * control;
+    if (p.pushT > 0) acc += M.pushOffAccel * (p.pushT / M.pushOffTime);
+    if (surge > 0) acc += M.surgeAccel * surge;
+    parStep = Math.min(par, acc * dt);
+  } else {
+    const tl = Math.hypot(tx, tz);
+    const sameWay = mag > 0.05 && tl > 0.1 && (tx * ux + tz * uz) / tl > 0.7;
+    let dec: number;
+    if (mag < 0.05) dec = agile ? M.agileAccel : brakeAt(s);
+    else if (sameWay) dec = agile ? M.agileAccel : M.easeDecel; // settling to a lower cap
+    else dec = lerp(M.lockReverseLow, M.lockReverseHigh, sn);
+    parStep = Math.max(par, -dec * dt * (0.5 + 0.5 * control));
+  }
+  const pl = Math.hypot(px, pz);
+  let grip = (agile ? Math.max(M.agileAccel, M.lockGripLow) : lerp(M.lockGripLow, M.lockGripHigh, sn * sn)) * (0.35 + 0.65 * control);
+  if (surge > 0) grip *= lerp(1, M.surgeTurnMul, surge);
+  const perpStep = pl > 1e-6 ? Math.min(pl, grip * dt) / pl : 0;
+  p.vel.x += ux * parStep + px * perpStep;
+  p.vel.z += uz * parStep + pz * perpStep;
+  // A sideways step off the run counts toward the push-off lean.
+  p.cutT = 0;
+  const ns = Math.hypot(p.vel.x, p.vel.z);
+  if (mag < 0.05) p.loco = ns > 0.6 ? 'brake' : 'idle';
+  else if (par < -2.5 && ns > 2.5 && !(tx * ux + tz * uz > 0)) p.loco = 'brake';
+  else {
+    if (p.loco === 'brake' && ns < 2) p.pushT = M.pushOffTime; // planted, now drive away
+    p.loco = 'move';
+  }
+}
+
 export function updateLocomotion(w: World, p: PlayerState, inp: PlayerInput, dt: number, frozen: boolean): void {
   const M = MOVE;
   const ball = w.ball;
@@ -211,6 +277,9 @@ export function updateLocomotion(w: World, p: PlayerState, inp: PlayerInput, dt:
   let s = Math.sqrt(p.vel.x * p.vel.x + p.vel.z * p.vel.z);
   p.sprinting = false;
   const agile = p.stance || p.dribbling;
+  const aimOk = Math.abs(inp.aimDX) + Math.abs(inp.aimDZ) > 0.05;
+  // Shift lock: a person steering with a camera always faces the camera heading.
+  const locked = (inp.buttons & BTN.LOCK) !== 0 && aimOk && !frozen;
 
   if (!scripted && p.onGround) {
     // A surge with the stick at rest bursts straight ahead.
@@ -220,7 +289,10 @@ export function updateLocomotion(w: World, p: PlayerState, inp: PlayerInput, dt:
       mag = 1;
     }
     const sprintHeld = (inp.buttons & BTN.SPRINT) !== 0 || surge > 0;
-    const canSprint = sprintHeld && mag > 0.3 && !agile && p.chargeKind === 'none' && !holding && control >= 0.8;
+    // Under shift lock you sprint only roughly the way you face.
+    const fwdCos = mag > 0.05 ? (mx * Math.sin(p.yaw) + mz * Math.cos(p.yaw)) / mag : 1;
+    const lockOk = !locked || fwdCos >= M.lockSprintCos || surge > 0;
+    const canSprint = sprintHeld && mag > 0.3 && !agile && p.chargeKind === 'none' && !holding && control >= 0.8 && lockOk;
     let cap: number;
     if (p.dribbling) cap = M.dribbleSpeed;
     else if (p.stance) cap = M.stanceSpeed;
@@ -236,7 +308,8 @@ export function updateLocomotion(w: World, p: PlayerState, inp: PlayerInput, dt:
     }
     if (p.chargeKind !== 'none') cap *= M.chargeSpeedMul;
     const decoupled = agile || p.chargeKind !== 'none';
-    if (decoupled && mag > 0.05) cap *= directionFactor(p, mx / mag, mz / mag);
+    if (locked && mag > 0.05 && surge <= 0) cap *= lockDirectionFactor(p, mx / mag, mz / mag);
+    else if (decoupled && mag > 0.05) cap *= directionFactor(p, mx / mag, mz / mag);
     if (p.flinchT > 0) cap *= 1 - M.flinchSlow * (p.flinchT / M.flinchTime);
     if (p.landT > 0) cap *= 1 - M.landSlow * (p.landT / M.landRecover);
     const target = Math.min(cap * mag, speedCap);
@@ -245,7 +318,13 @@ export function updateLocomotion(w: World, p: PlayerState, inp: PlayerInput, dt:
     let dx = s > 1e-4 ? p.vel.x / s : Math.sin(p.yaw);
     let dz = s > 1e-4 ? p.vel.z / s : Math.cos(p.yaw);
 
-    if (mag < 0.05) {
+    if (locked) {
+      // Keepers shuffle on their toes: stance-like grip and acceleration along the line.
+      steerLocked(p, mx, mz, mag, target, s, control, agile || (p.isGK && !holding && !p.sprinting), surge, dt);
+      s = Math.sqrt(p.vel.x * p.vel.x + p.vel.z * p.vel.z);
+      dx = s > 1e-4 ? p.vel.x / s : dx;
+      dz = s > 1e-4 ? p.vel.z / s : dz;
+    } else if (mag < 0.05) {
       // Stick released: brake over a few natural steps instead of stopping dead.
       p.cutT = 0;
       s = Math.max(0, s - (agile ? M.agileAccel : brakeAt(s)) * dt * (0.5 + 0.5 * control));
@@ -362,8 +441,10 @@ export function updateLocomotion(w: World, p: PlayerState, inp: PlayerInput, dt:
     let rate = M.facingTurnRate;
     const aiming = p.chargeKind !== 'none' || (isKickAction(a) && p.actionT < p.contactT);
     const sp = Math.sqrt(p.vel.x * p.vel.x + p.vel.z * p.vel.z);
-    const aimOk = Math.abs(inp.aimDX) + Math.abs(inp.aimDZ) > 0.05;
-    if (aiming && aimOk) {
+    if (locked) {
+      want = yawOf(inp.aimDX, inp.aimDZ);
+      rate = M.lockTurnRate;
+    } else if (aiming && aimOk) {
       want = yawOf(inp.aimDX, inp.aimDZ);
     } else if (p.stance) {
       want = yawOf(ball.pos.x - p.pos.x, ball.pos.z - p.pos.z);
@@ -377,6 +458,10 @@ export function updateLocomotion(w: World, p: PlayerState, inp: PlayerInput, dt:
       const iy = mag > 0.05 ? yawOf(mx, mz) : vy;
       want = vy + clamp(angleDiff(vy, iy), -1.75, 1.75);
       rate = 10;
+    } else if (p.isGK && !holding && !p.sprinting && sp < M.jogSpeed + 0.3) {
+      // Keepers stay square to the ball and shuffle sideways instead of turning to run.
+      want = yawOf(ball.pos.x - p.pos.x, ball.pos.z - p.pos.z);
+      rate = 12;
     } else if (sp > 0.6) {
       want = yawOf(p.vel.x, p.vel.z);
     } else if (mag > 0.1) {

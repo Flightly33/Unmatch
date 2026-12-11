@@ -34,6 +34,17 @@ const FOLLOW_OMEGA = 6.5;
 const FOV_SPRINT = 4;
 const FOV_SURGE = 4.5;
 
+/** Shift-lock shoulder offset (m, to the right). */
+const SHOULDER = 0.32;
+/**
+ * Keeper view: a shorter arm (behind the goal there is only ~3.7 m before the stands, and a
+ * collapsing arm would jump the view around), the view line nearer the head so the whole
+ * keeper stays in frame through dives, and a wider lens to see both posts' angles.
+ */
+const KEEPER_DIST = -0.8;
+const KEEPER_RAISE = -0.05;
+const KEEPER_FOV = 8;
+
 /** Goal-celebration orbit radius (m). */
 const ORBIT_R = 6.5;
 
@@ -76,6 +87,9 @@ export class CameraRig {
   private offVZ = 0;
   private lastTX = NaN;
   private lastTZ = NaN;
+  /** 0..1 blend toward the keeper view and the shoulder offset. */
+  private keeperW = 0;
+  private shoulderW = 0;
 
   constructor(private readonly camera: THREE.PerspectiveCamera) {}
 
@@ -119,9 +133,17 @@ export class CameraRig {
       /** The followed player's velocity (m/s), for trail and lead. */
       vel?: { x: number; z: number };
       orbitTarget?: Vec3Like;
+      /** Playing in goal: a higher, wider view to read shots. */
+      keeper?: boolean;
+      /** Shift lock: sit slightly over the right shoulder. */
+      shoulder?: boolean;
     },
   ): void {
     const cam = this.camera;
+    const kTarget = opts.keeper ? 1 : 0;
+    this.keeperW += (kTarget - this.keeperW) * Math.min(1, dt * 2.5);
+    const sTarget = opts.shoulder ? 1 : 0;
+    this.shoulderW += (sTarget - this.shoulderW) * Math.min(1, dt * 4);
     if (this.mode === 'follow') this.updateFollow(dt, arena, target, ball, opts.hasBall, opts.vel);
     else if (this.mode === 'orbit') this.updateOrbit(dt, arena, opts.orbitTarget ?? target);
     else if (this.mode === 'broadcast') this.updateBroadcast(dt, arena, ball);
@@ -143,7 +165,7 @@ export class CameraRig {
     this.shakeAmp *= Math.exp(-dt * 7);
     cam.lookAt(this.lookAt);
     // Subtle FOV widening with speed sells it; a Surge kicks in fast and eases out.
-    const wantFov = this.mode === 'follow' ? FOV_SPRINT * opts.sprint + FOV_SURGE * opts.surge : 0;
+    const wantFov = this.mode === 'follow' ? FOV_SPRINT * opts.sprint + FOV_SURGE * opts.surge + KEEPER_FOV * this.keeperW : 0;
     this.fovBoost += (wantFov - this.fovBoost) * Math.min(1, dt * (wantFov > this.fovBoost ? 6 : 2.5));
     const fov = this.baseFov + this.fovBoost;
     if (Math.abs(cam.fov - fov) > 0.01) {
@@ -169,8 +191,10 @@ export class CameraRig {
     // Smooth vertical follow so jumps don't bounce the view.
     this.pivotY += (t.y * 0.6 + PIVOT_H - this.pivotY) * Math.min(1, dt * 10);
     this.followOffset(dt, t, vel);
-    let px = t.x + this.offX;
-    let pz = t.z + this.offZ;
+    // Shift lock: over the right shoulder, so the ball and the crosshair stay clear of the body.
+    const sh = SHOULDER * this.shoulderW * (1 - 0.6 * this.keeperW);
+    let px = t.x + this.offX - Math.cos(this.yaw) * sh;
+    let pz = t.z + this.offZ + Math.sin(this.yaw) * sh;
     // Keep the follow point inside the arena.
     const wd = wallDistance(arena, px, pz, sdf);
     if (wd < WALL_MARGIN) {
@@ -185,11 +209,11 @@ export class CameraRig {
     // the stands. Inside the arena anywhere; behind the glass if above the boards and short of
     // the stands; or high above the glass. Against a wall the camera backs out through the
     // glass instead of ending up inside the player's head.
-    const want = this.distance;
+    const want = this.distance + KEEPER_DIST * this.keeperW;
     let lo = 0.6;
     let hi = want;
     const ox = this.pivot.x;
-    const oy = this.pivot.y + RAISE;
+    const oy = this.pivot.y + RAISE + KEEPER_RAISE * this.keeperW;
     const oz = this.pivot.z;
     const ok = (d: number): boolean => {
       const x = ox - this.fwd.x * d;
@@ -290,7 +314,7 @@ export class CameraRig {
     dir.copy(this.fwd);
     const along = Math.max(
       0,
-      (this.pivot.x - this.camPos.x) * this.fwd.x + (this.pivot.y + RAISE - this.camPos.y) * this.fwd.y + (this.pivot.z - this.camPos.z) * this.fwd.z,
+      (this.pivot.x - this.camPos.x) * this.fwd.x + (this.pivot.y + RAISE + KEEPER_RAISE * this.keeperW - this.camPos.y) * this.fwd.y + (this.pivot.z - this.camPos.z) * this.fwd.z,
     );
     origin.copy(this.camPos).addScaledVector(this.fwd, along);
   }

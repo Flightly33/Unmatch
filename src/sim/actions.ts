@@ -20,7 +20,7 @@ import { beginSurge, speedXZ } from './player';
 import { registerTouch, releaseBall } from './possession';
 import { resolveStrike, startStrike } from './strike';
 import { BTN, type ActionKind, type PlayerInput, type PlayerState, type World } from './types';
-import { turnToward, v3, yawOf, type Vec3 } from './vec';
+import { angleDiff, clamp, turnToward, v3, yawOf, type Vec3 } from './vec';
 
 const R = BALL.radius;
 const vel = v3();
@@ -162,56 +162,122 @@ function startFieldDive(w: World, p: PlayerState, inp: PlayerInput): void {
   w.events.push({ type: 'dive', player: p.id });
 }
 
-/** Keeper dive. Direction from the stick; height read from the incoming ball (assisted). */
+/**
+ * Keeper dive, from the stick relative to the keeper's facing:
+ *  - sideways: a dive along the line. Height comes from the incoming ball (low / mid / high)
+ *    and the push covers the distance to where the ball will cross, so it neither falls short
+ *    nor flies past. Light assist: the line bends at most ~12 degrees toward the ball's path.
+ *  - forward: a low smother at the feet of an attacker / onto a loose ball (variant 3).
+ *  - no stick: a vertical jump catch that lands on the feet (variant 4).
+ */
 function startGkDive(w: World, p: PlayerState, inp: PlayerInput): void {
   if (p.cdDive > 0 || !p.onGround) return;
   const b = w.ball;
   const l = Math.hypot(inp.moveX, inp.moveZ);
-  startAction(p, 'gkDive', ACTION.gkDive.dur);
   p.cdDive = GK.diveCooldown;
-  // Predict ball height when it reaches the keeper's depth.
+  // Read the incoming ball where it crosses the keeper's depth.
   let ballH = 1.0;
+  let crossX = 0;
+  let crossZ = 0;
+  let tCross = -1;
   if (b.owner < 0) {
     predictBall(gkPath, b, w.arena, 1.2, 1 / 30, 2);
     let bestD = Infinity;
+    let bestI = -1;
     for (let i = 0; i < gkPath.n; i++) {
       const dz = Math.abs(gkPath.z[i]! - p.pos.z);
       if (dz < bestD) {
         bestD = dz;
-        ballH = gkPath.y[i]!;
+        bestI = i;
+      }
+    }
+    if (bestI >= 0) {
+      ballH = gkPath.y[bestI]!;
+      if (bestD < 0.8 && bestI > 0) {
+        crossX = gkPath.x[bestI]!;
+        crossZ = gkPath.z[bestI]!;
+        tCross = bestI / 30;
       }
     }
   }
+  const fx = Math.sin(p.yaw);
+  const fz = Math.cos(p.yaw);
   if (l < 0.2) {
-    // Straight up: a set jump with arms raised.
-    p.actionDirX = Math.sin(p.yaw) * 0.01;
-    p.actionDirZ = Math.cos(p.yaw) * 0.01;
+    // Set jump: straight up, hands high, lands on the feet.
+    startAction(p, 'gkDive', GK.jumpDur);
+    p.actionDirX = fx * 0.01;
+    p.actionDirZ = fz * 0.01;
     p.vel.x *= 0.3;
     p.vel.z *= 0.3;
-    p.vel.y = 5.2;
-    p.actionVariant = 2;
-  } else {
-    const dx = inp.moveX / l;
-    const dz = inp.moveZ / l;
+    p.vel.y = GK.jumpSpeed;
+    p.actionVariant = 4;
+    p.actionSide = 1;
+    p.onGround = false;
+    w.events.push({ type: 'dive', player: p.id });
+    return;
+  }
+  let dx = inp.moveX / l;
+  let dz = inp.moveZ / l;
+  const fwdC = dx * fx + dz * fz;
+  const rx = -fz;
+  const rz = fx;
+  if (fwdC > 0.72) {
+    // Smother: low and forward, onto the ball if it is close in front.
+    const bx = b.pos.x - p.pos.x;
+    const bz = b.pos.z - p.pos.z;
+    const bd = Math.hypot(bx, bz);
+    if (bd > 0.3 && bd < GK.smotherRange && b.pos.y < 0.8 && (bx * fx + bz * fz) / bd > 0.5) {
+      dx = bx / bd;
+      dz = bz / bd;
+    }
+    startAction(p, 'gkDive', GK.smotherDur);
     p.actionDirX = dx;
     p.actionDirZ = dz;
-    p.vel.x = dx * GK.diveSpeed;
-    p.vel.z = dz * GK.diveSpeed;
-    if (ballH < 0.6) {
-      p.vel.y = 1.6;
-      p.actionVariant = 0;
-    } else if (ballH < 1.6) {
-      p.vel.y = 3.0;
-      p.actionVariant = 1;
-    } else {
-      p.vel.y = 4.6;
-      p.actionVariant = 2;
-    }
-    // Side relative to facing, for animation mirroring.
-    const rx = -Math.cos(p.yaw);
-    const rz = Math.sin(p.yaw);
+    const sp = Math.min(GK.smotherSpeed, Math.max(4, bd < GK.smotherRange ? bd / 0.32 : GK.smotherSpeed));
+    p.vel.x = dx * sp;
+    p.vel.z = dz * sp;
+    p.vel.y = 1.1;
+    p.actionVariant = 3;
     p.actionSide = dx * rx + dz * rz >= 0 ? 1 : -1;
+    p.onGround = false;
+    w.events.push({ type: 'dive', player: p.id });
+    return;
   }
+  let speed: number = GK.diveSpeed;
+  if (tCross > 0) {
+    // Light assist: bend the line a little toward the ball's crossing point.
+    const tx = crossX - p.pos.x;
+    const tz = crossZ - p.pos.z;
+    const td = Math.hypot(tx, tz);
+    if (td > 0.4) {
+      const diff = angleDiff(yawOf(dx, dz), yawOf(tx, tz));
+      if (Math.abs(diff) < 0.9) {
+        const ny = yawOf(dx, dz) + clamp(diff, -GK.diveAssist, GK.diveAssist);
+        dx = Math.sin(ny);
+        dz = Math.cos(ny);
+      }
+      // Cover the distance to the ball (less the arm), arriving as it does.
+      const along = tx * dx + tz * dz;
+      if (along > 0) speed = clamp((along - GK.diveArm) / Math.max(0.2, tCross) + 1.2, GK.diveMinSpeed, GK.diveMaxSpeed);
+    }
+  }
+  startAction(p, 'gkDive', ACTION.gkDive.dur);
+  p.actionDirX = dx;
+  p.actionDirZ = dz;
+  p.vel.x = dx * speed;
+  p.vel.z = dz * speed;
+  if (ballH < 0.6) {
+    p.vel.y = 1.6;
+    p.actionVariant = 0;
+  } else if (ballH < 1.6) {
+    p.vel.y = 3.0;
+    p.actionVariant = 1;
+  } else {
+    p.vel.y = 4.6;
+    p.actionVariant = 2;
+  }
+  // Side relative to facing, for animation mirroring.
+  p.actionSide = dx * rx + dz * rz >= 0 ? 1 : -1;
   p.onGround = false;
   w.events.push({ type: 'dive', player: p.id });
 }
@@ -421,8 +487,12 @@ function finishAction(p: PlayerState): void {
       startAction(p, 'getup', ACTION.getup.dur);
       p.cdSlide = SLIDE.cooldown;
       return;
-    case 'dive':
     case 'gkDive':
+      // A set jump lands on the feet; keepers bounce up from a dive quicker than outfielders.
+      if (p.actionVariant === 4) break;
+      startAction(p, 'getup', GK.getupDur);
+      return;
+    case 'dive':
     case 'knockdown':
       startAction(p, 'getup', ACTION.getup.dur);
       return;

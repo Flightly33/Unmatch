@@ -28,6 +28,10 @@ export interface HudFrame {
   gamepad: boolean;
   /** Online matches only: round-trip time and whether the connection is being restored. */
   net?: { ping: number; reconnecting: boolean } | null;
+  /** Teammate the pass assist would pick from the current aim (-1: none). */
+  passTarget?: number;
+  /** Keeper Practice tally, when the drill is running. */
+  drill?: { round: number; saves: number; goals: number } | null;
 }
 
 const RING_LEN = 2 * Math.PI * 21;
@@ -42,6 +46,10 @@ export class Hud {
   private readonly crosshair: HTMLElement;
   private readonly ring: SVGCircleElement;
   private readonly bannerEl: HTMLElement;
+  private readonly practiceFree: HTMLElement;
+  private readonly practiceDrill: HTMLElement;
+  private readonly drillShot: HTMLElement;
+  private readonly drillTally: HTMLElement;
   private readonly bannerBig: HTMLElement;
   private readonly bannerSub: HTMLElement;
   private readonly card: HTMLElement;
@@ -106,15 +114,27 @@ export class Hud {
     this.tags = h('div', { class: 'tags' });
     this.fpsEl = h('div', { class: 'fps' });
     this.camTag = h('div', { class: 'camtag' }, 'BALL CAM');
-    this.practice = h(
+    this.practiceFree = h(
       'div',
-      { class: 'practice' },
+      {},
       h('b', {}, 'FREE PLAY'),
       h('span', {}, 'B  ball to feet'),
       h('span', {}, 'N  cross to volley'),
       h('span', {}, 'H  controls'),
       h('span', {}, 'Esc  menu'),
     );
+    this.drillShot = h('span', {});
+    this.drillTally = h('span', { class: 'tally' });
+    this.practiceDrill = h(
+      'div',
+      {},
+      h('b', {}, 'KEEPER PRACTICE'),
+      this.drillShot,
+      this.drillTally,
+      h('span', {}, 'H  controls'),
+      h('span', {}, 'Esc  menu'),
+    );
+    this.practice = h('div', { class: 'practice' }, this.practiceFree, this.practiceDrill);
     this.help = h('div', { class: 'help-overlay' });
     this.netEl = h('div', { class: 'netbadge' });
     this.reconnectEl = h('div', { class: 'reconnecting' }, h('span', { class: 'spinner' }, 'Connection lost · reconnecting'));
@@ -232,32 +252,32 @@ export class Hud {
       ball: 'RT shoot (+RB: curve) · RB pass · X surge · LB close control · A flick · B rainbow',
       hold: 'RT punt · RB throw',
       def: 'RT tackle · B slide · X surge · LB stance',
-      gkdef: 'B dive · RT tackle',
-      gk: 'B dive · RT clear · A jump',
+      gkdef: 'Stick sideways + B: dive · stick up + B: smother · B alone: jump catch · RT tackle',
+      gk: 'Stick sideways + B: dive · stick up + B: smother · B alone: jump catch · RT clear',
       free: 'RT volley / header · RB first-time pass · A jump (+RT: jump kick)',
     };
     const kbSimple: Record<string, string> = {
       ball: `${k('shoot')} shoot (+${k('pass')}: curve) · ${k('pass')} pass · ${k('push')} surge · ${k('stance')} close control · ${k('jump')} flick · ${k('slide')} rainbow`,
       hold: `${k('shoot')} punt · ${k('pass')} throw`,
       def: `${k('shoot')} tackle · ${k('slide')} slide · ${k('push')} surge · ${k('stance')} stance`,
-      gkdef: `${k('slide')} dive · ${k('shoot')} tackle`,
-      gk: `${k('slide')} dive · ${k('shoot')} clear · ${k('jump')} jump`,
+      gkdef: `${k('left')}/${k('right')} shuffle · ${k('left')}/${k('right')} + ${k('slide')} dive · ${k('forward')} + ${k('slide')} smother · ${k('slide')} alone: jump catch · ${k('shoot')} tackle`,
+      gk: `${k('left')}/${k('right')} shuffle · ${k('left')}/${k('right')} + ${k('slide')} dive · ${k('forward')} + ${k('slide')} smother · ${k('slide')} alone: jump catch · ${k('shoot')} clear`,
       free: `${k('shoot')} volley / header · ${k('pass')} first-time pass · ${k('jump')} jump (+${k('shoot')}: jump kick)`,
     };
     const pad: Record<string, string> = {
       ball: 'RT shoot (+RB: curve) · RB pass · LB lob · X push · A flick · B rainbow',
       hold: 'RT punt · RB throw',
       def: 'RT tackle · B slide · LB stance · D-pad down surge',
-      gkdef: 'Y dive · LB stance · RT tackle',
-      gk: 'Y dive · RT volley/clear · A jump',
+      gkdef: 'Stick + Y: dive / smother · Y alone: jump catch · RT tackle',
+      gk: 'Stick + Y: dive / smother · Y alone: jump catch · RT volley/clear',
       free: 'RT volley / header · RB first-time pass · A jump',
     };
     const kb: Record<string, string> = {
       ball: `${k('shoot')} shoot (+${k('pass')}: curve) · ${k('pass')} pass · ${k('lob')} lob · ${k('push')} push · ${k('stance')} close control · ${k('jump')} flick · ${k('slide')} rainbow`,
       hold: `${k('shoot')} punt · ${k('pass')} throw`,
       def: `${k('shoot')} tackle · ${k('slide')} slide · ${k('stance')} stance · ${k('dash')} surge`,
-      gkdef: `${k('dive')} dive · ${k('stance')} stance · ${k('shoot')} tackle`,
-      gk: `${k('dive')} dive · ${k('shoot')} volley/clear · ${k('jump')} jump`,
+      gkdef: `${k('left')}/${k('right')} shuffle · ${k('left')}/${k('right')} + ${k('dive')} dive · ${k('forward')} + ${k('dive')} smother · ${k('dive')} alone: jump catch · ${k('shoot')} tackle`,
+      gk: `${k('left')}/${k('right')} shuffle · ${k('left')}/${k('right')} + ${k('dive')} dive · ${k('forward')} + ${k('dive')} smother · ${k('dive')} alone: jump catch · ${k('shoot')} volley/clear`,
       free: `${k('shoot')} volley / header · ${k('pass')} first-time pass · ${k('jump')} jump`,
     };
     const table = simple ? (gamepad ? padSimple : kbSimple) : gamepad ? pad : kb;
@@ -306,6 +326,12 @@ export class Hud {
     }
     show(this.card, !!me);
     show(this.practice, f.freeplay);
+    show(this.practiceFree, !f.drill);
+    show(this.practiceDrill, !!f.drill);
+    if (f.drill) {
+      setText(this.drillShot, `Shot ${Math.max(1, f.drill.round)}`);
+      setText(this.drillTally, `Saved ${f.drill.saves} · Conceded ${f.drill.goals}`);
+    }
     show(this.camTag, f.ballCam);
     this.updateHints(w, me, f.gamepad);
     show(this.help, this.helpVisible);
@@ -331,7 +357,8 @@ export class Hud {
     }
     for (const p of w.players) {
       const el = this.tagEls[p.id]!;
-      const visible = f.nameTags && p.id !== f.humanId;
+      const passMark = p.id === f.passTarget;
+      const visible = (f.nameTags || passMark) && p.id !== f.humanId;
       if (!visible) {
         show(el, false);
         continue;
@@ -343,6 +370,7 @@ export class Hud {
       setText(el, p.isGK ? `${p.name} · GK` : p.name);
       el.dataset.team = String(p.team);
       el.classList.toggle('ball', w.ball.owner === p.id);
+      el.classList.toggle('pass', passMark);
       setStyle(el, 'transform', `translate(${s.x.toFixed(0)}px, ${s.y.toFixed(0)}px) translate(-50%, -100%)`);
     }
 

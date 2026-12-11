@@ -19,6 +19,8 @@ export const BTN = {
   TACKLE: 1 << 11,
   /** Held while charging a shot: curl it (right mouse while left is held). */
   CURVE: 1 << 12,
+  /** Shift lock: the player steers with a camera; the body faces the aim heading. */
+  LOCK: 1 << 13,
 } as const;
 
 /**

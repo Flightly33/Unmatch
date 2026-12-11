@@ -879,7 +879,7 @@ export class Stadium {
       const want = behind ? 1 : 0;
       if (sh.k === want) continue;
       sh.k = want > sh.k ? Math.min(1, sh.k + dt * 8) : Math.max(0, sh.k - dt * 4);
-      for (const m of sh.mats) m.opacity = 1 - 0.85 * sh.k;
+      for (const m of sh.mats) m.opacity = 1 - 0.94 * sh.k;
     }
   }
 

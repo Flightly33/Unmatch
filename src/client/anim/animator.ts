@@ -498,10 +498,10 @@ export class Animator {
     const abd = 0.12 + 0.05 * runK + crouch * 0.3 + 0.12 * dr + 0.35 * pv + (ctx.hasBall ? 0.06 : 0);
     const brace = 0.35 * br + 0.25 * pv;
     out[J.upperArmL * 3] = -A * swing + crouch * 0.3 + gk * 0.2 + brace;
-    out[J.upperArmL * 3 + 1] = abd + gk * 0.2 + (p.cutSide < 0 ? 0.5 * pl : 0.1 * pl);
+    out[J.upperArmL * 3 + 1] = abd + gk * 0.42 + (p.cutSide < 0 ? 0.5 * pl : 0.1 * pl);
     out[J.foreArmL * 3] = elbow + 0.25 * Math.max(0, -swing) * runK;
     out[J.upperArmR * 3] = A * swing + crouch * 0.3 + gk * 0.2 + brace;
-    out[J.upperArmR * 3 + 1] = abd + gk * 0.2 + (p.cutSide > 0 ? 0.5 * pl : 0.1 * pl);
+    out[J.upperArmR * 3 + 1] = abd + gk * 0.42 + (p.cutSide > 0 ? 0.5 * pl : 0.1 * pl);
     out[J.foreArmR * 3] = elbow + 0.25 * Math.max(0, swing) * runK;
     if (this.flinchW > 0.01) {
       // Arms come up and out to catch the balance.
@@ -653,7 +653,16 @@ export class Animator {
         tt = phased(0.12);
         break;
       case 'gkDive':
-        clip = p.actionVariant === 2 ? CLIPS.gkDiveHigh : p.actionVariant === 1 ? CLIPS.gkDiveMid : CLIPS.gkDiveLow;
+        clip =
+          p.actionVariant === 4
+            ? CLIPS.gkJump
+            : p.actionVariant === 3
+              ? CLIPS.gkSmother
+              : p.actionVariant === 2
+                ? CLIPS.gkDiveHigh
+                : p.actionVariant === 1
+                  ? CLIPS.gkDiveMid
+                  : CLIPS.gkDiveLow;
         mirror = p.actionSide < 0;
         wIn = 0.03;
         break;
@@ -669,7 +678,7 @@ export class Animator {
     if (clip) sampleClip(clip, tt, out);
     if (mirror) mirrorPose(out);
     let w = wIn > 0 ? sstep(0, wIn, t) : 1;
-    const endsDown = ENDS_ON_GROUND.has(a) || (a === 'strike' && (p.strikeType === 'bicycle' || p.strikeType === 'divingHeader' || p.strikeType === 'jumpKick'));
+    const endsDown = (ENDS_ON_GROUND.has(a) && !(a === 'gkDive' && p.actionVariant === 4)) || (a === 'strike' && (p.strikeType === 'bicycle' || p.strikeType === 'divingHeader' || p.strikeType === 'jumpKick'));
     if (!endsDown) w *= 1 - sstep(dur - 0.12, dur, t);
     return w;
   }

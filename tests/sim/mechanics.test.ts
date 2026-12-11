@@ -242,12 +242,15 @@ describe('possession', () => {
     b2.pos.y = 0.17;
     b2.pos.z = 3;
     b2.vel.z = -25;
+    // It reaches the body after ~5 ticks and must bounce off, not stick. (The soft pop-up
+    // that follows may be chested down afterwards; that is a separate, later touch.)
     let owned = false;
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 18; i++) {
       stepWorld(w2, [makeInput()]);
       if (b2.owner === p2.id) owned = true;
     }
     expect(owned).toBe(false);
+    expect(b2.vel.z).toBeGreaterThan(-5);
   });
 
   it('keeps the ball while dribbling at speed', () => {

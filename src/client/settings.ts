@@ -17,6 +17,8 @@ export interface Settings {
   ballCamDefault: boolean;
   nameTags: boolean;
   cameraShake: boolean;
+  /** Body always faces the camera; A/S/D side-step and backpedal (on by default). */
+  shiftLock: boolean;
   // Graphics
   quality: QualityPreset;
   autoResolution: boolean;
@@ -45,6 +47,7 @@ export const DEFAULT_SETTINGS: Settings = {
   ballCamDefault: false,
   nameTags: true,
   cameraShake: true,
+  shiftLock: true,
   quality: 'medium',
   autoResolution: true,
   renderScale: 1,
@@ -88,6 +91,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     ballCamDefault: bool(r.ballCamDefault, d.ballCamDefault),
     nameTags: bool(r.nameTags, d.nameTags),
     cameraShake: bool(r.cameraShake, d.cameraShake),
+    shiftLock: bool(r.shiftLock, d.shiftLock),
     quality,
     autoResolution: bool(r.autoResolution, d.autoResolution),
     renderScale: num(r.renderScale, d.renderScale, 0.5, 1),

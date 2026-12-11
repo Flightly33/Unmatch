@@ -246,11 +246,19 @@ async function main() {
     });
 
     await step('leaving hands the seat to a bot and tells the others', async () => {
+      // Watch for the toast from now on: it can come and fade while the roster check waits.
+      await A.evaluate(() => {
+        window.__sawLeft = false;
+        const box = document.getElementById('toasts');
+        new MutationObserver(() => {
+          if (box.textContent.includes('Bob left')) window.__sawLeft = true;
+        }).observe(box, { childList: true, subtree: true, characterData: true });
+      });
       await B.evaluate(() => window.__unmatch.app.pause());
       await menuButton(B, 'Leave Room').click();
       await B.waitForSelector('#menu.screen-online', { timeout: 8000 });
       await waitFor(A, (s) => !s.roster.some((p) => p.name === 'Bob') && s.roster.filter((p) => p.isBot).length === 3, 'bot takes Bob\'s seat', 8000);
-      await A.waitForFunction(() => [...document.querySelectorAll('#toasts .toast')].some((t) => t.textContent.includes('Bob left')), null, { timeout: 4000 });
+      await A.waitForFunction(() => window.__sawLeft, null, { timeout: 4000 });
     });
 
     await step('no page errors', async () => {

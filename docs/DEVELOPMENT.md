@@ -61,14 +61,21 @@ Legend: [x] done & tested · [~] partial · [ ] not started
       `npm run dev` has a movement overlay with live sliders (F8, or `?debug=move`) that is
       compiled out of production builds. Protocol version 3.
 - [x] Goalkeeper: automatic role in own box, catch/parry, low/mid/high dives, hold/throw/punt
+- [x] Keeper overhaul: sideways shuffle facing the play, distance-scaled side dives with a light
+      assist (bend at most `GK.diveAssist` rad toward the predicted crossing), forward smother,
+      on-the-spot jump catch, quick getup (`GK.getupDur`), keeper camera (shorter arm, wider FOV)
+- [x] Shift lock (default on): input bit `BTN.LOCK`; body faces the camera yaw, velocity steered
+      as a vector (`steerLocked`), strafe/backpedal speed factors, over-the-shoulder camera.
+      `PROTOCOL_VERSION` 4
 - [x] Strikes: kick, volley, side volley, header, diving header, bicycle kick (chosen by ball position)
 - [x] Procedural animation for every action (checked on pose contact sheets, side + front)
 - [ ] Special abilities framework + the 7 listed abilities (only the input bit `BTN.ABILITY` is reserved)
 
 ### Stage 3: AI & modes
 - [x] AI roles (carrier, presser, support, cover, keeper) and Rookie/Pro/Elite difficulty
-- [~] Modes: Quick Match, Bot Match 1v1-5v5, Free Play (AI keeper / empty net, ball + cross tools) done;
-      Goalkeeper Training not started
+- [x] Modes: Quick Match, Bot Match 1v1-5v5, Free Play (AI keeper / empty net, ball + cross tools),
+      Keeper Practice (`src/client/game/keeperDrill.ts`: a bot striker whose input the drill
+      writes before each step; offline only)
 - [~] Main menu, pause, results + rematch, settings (gameplay/graphics/audio/rebinding), controls guide
       done; customization not started
 
@@ -111,7 +118,7 @@ Legend: [x] done & tested · [~] partial · [ ] not started
 
 ## Verification log
 
-- `npm test`: 79 tests (see README → Testing). Earlier 65-test breakdown: 41 sim (physics, mechanics, skills, match flow, determinism, full bot
+- `npm test`: 92 tests (see README → Testing). Earlier 65-test breakdown: 41 sim (physics, mechanics, skills, match flow, determinism, full bot
   matches), 10 controls (Simple mapping, right-mouse curve), 7 network codec/prediction, 3 real-server integration, 4 sample loader
   (silence trim, seamless loop, every sound file present with credits).
 - `npm run test:e2e:online`: two browser profiles play an online match through the real server

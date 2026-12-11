@@ -55,6 +55,7 @@ export interface MenuCallbacks {
   online: OnlineCallbacks;
   startMatch(setup: MatchSetup): void;
   startFreeplay(keeper: boolean): void;
+  startKeeperPractice(): void;
   resume(): void;
   restart(): void;
   quitToMenu(): void;
@@ -209,15 +210,24 @@ export class Menu {
         this.btn('Play Online', () => this.show('online'), '', 'Quick match or a private room with friends'),
         this.btn('Ranked', () => this.show('ranked'), '', 'Real players only · climb Bronze to Legend'),
         this.btn('Bot Match', () => this.show('bot'), '', '1v1 to 5v5 · pick difficulty'),
-        this.btn('Free Play', () => this.show('freeplay'), '', 'Practice shooting, volleys and keeping'),
-        this.btn('Controls', () => {
-          this.returnTo = 'main';
-          this.show('controls');
-        }),
-        this.btn('Settings', () => {
-          this.returnTo = 'main';
-          this.show('settings');
-        }),
+        h(
+          'div',
+          { class: 'pair' },
+          this.btn('Free Play', () => this.show('freeplay'), '', 'Shooting, volleys, headers'),
+          this.btn('Keeper Practice', () => this.cb.startKeeperPractice(), '', 'You in goal vs a striker'),
+        ),
+        h(
+          'div',
+          { class: 'pair' },
+          this.btn('Controls', () => {
+            this.returnTo = 'main';
+            this.show('controls');
+          }),
+          this.btn('Settings', () => {
+            this.returnTo = 'main';
+            this.show('settings');
+          }),
+        ),
         // Inside another page's frame (e.g. a Google Site), offer the full-window version.
         ...(window.self !== window.top
           ? [this.btn('Open in a new tab', () => window.open(location.href, '_blank', 'noopener'), '', 'Bigger, and the mouse stays locked to the game')]
@@ -276,6 +286,12 @@ export class Menu {
       { class: 'panel wide' },
       h('h2', {}, 'Controls'),
       h('div', { class: 'cols' }, h('div', {}, h('h3', {}, 'Keyboard & mouse'), kb), h('div', {}, h('h3', {}, 'Gamepad'), pad)),
+      h('h3', {}, 'Goalkeeping'),
+      h(
+        'p',
+        { class: 'note' },
+        `In goal, move left/right to shuffle along the line while facing the play. Dive (${scheme === 'simple' ? 'the slide key' : 'the dive key'}) with a direction: sideways is a full-stretch dive, forward is a smother at the attacker's feet, no direction is a jump catch on the spot. Dives aim a little toward the ball's line, so time it as the shot is struck. Try it in Keeper Practice.`,
+      ),
       h('p', { class: 'note' }, 'Tip: shots go where the crosshair points. Hold to add power; steer left/right as you release to curve. Rebind keys in Settings → Controls.'),
       h('div', { class: 'row' }, this.btn('Back', () => this.show(this.returnTo), 'back')),
     );
@@ -359,6 +375,7 @@ export class Menu {
           this.slider('Camera distance', s.cameraDistance, 3.2, 7, 0.1, (v) => `${v.toFixed(1)} m`, (v) => ((s.cameraDistance = v), change())),
           this.toggle('Ball camera on by default', s.ballCamDefault, (v) => ((s.ballCamDefault = v), change())),
           this.toggle('Name tags', s.nameTags, (v) => ((s.nameTags = v), change())),
+          this.toggle('Shift lock (face the camera)', s.shiftLock, (v) => ((s.shiftLock = v), change())),
           this.toggle('Camera shake', s.cameraShake, (v) => ((s.cameraShake = v), change())),
         ];
       }

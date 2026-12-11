@@ -6,7 +6,7 @@ import { wallDistance, type SdfOut } from './arena';
 import { ACTION, BALL, CONTROL } from './config';
 import { cannotControl } from './player';
 import type { BallState, KickKind, PlayerState, World } from './types';
-import { angleDiff } from './vec';
+import { angleDiff, clamp } from './vec';
 
 const R = BALL.radius;
 const sdf: SdfOut = { nx: 0, nz: 0 };
@@ -66,20 +66,24 @@ export const rainbowLifting = (p: PlayerState): boolean =>
 
 /** Where the dribbled ball wants to be. */
 export function dribbleTarget(w: World, p: PlayerState, out: { x: number; z: number }): void {
-  const s = Math.sqrt(p.vel.x * p.vel.x + p.vel.z * p.vel.z);
+  const fx = Math.sin(p.yaw);
+  const fz = Math.cos(p.yaw);
+  const rx = -fz;
+  const rz = fx;
+  // Only running the way you face pushes the ball further ahead; side-steps and backpedals
+  // keep it at the feet, leading a little into the step.
+  const vf = Math.max(0, p.vel.x * fx + p.vel.z * fz);
+  const vr = p.vel.x * rx + p.vel.z * rz;
   const lead =
     p.chargeKind !== 'none' || isKickAction(p.action)
       ? CONTROL.dribbleLeadCharging
       : p.dribbling
         ? CONTROL.dribbleLeadClose
-        : CONTROL.dribbleLeadBase + CONTROL.dribbleLeadPerSpeed * s;
-  const fx = Math.sin(p.yaw);
-  const fz = Math.cos(p.yaw);
+        : CONTROL.dribbleLeadBase + CONTROL.dribbleLeadPerSpeed * vf;
   // Slightly toward the right foot so the ball doesn't sit dead-center under the body.
-  const rx = -fz;
-  const rz = fx;
-  let tx = p.pos.x + fx * lead + rx * 0.06;
-  let tz = p.pos.z + fz * lead + rz * 0.06;
+  const side = 0.06 + clamp(vr * 0.045, -0.24, 0.24);
+  let tx = p.pos.x + fx * lead + rx * side;
+  let tz = p.pos.z + fz * lead + rz * side;
   // When the carrier turns sharply, the ball swings around the body rather than through it
   // or out of reach: the target turns at most `orbitStep` per tick from where the ball is.
   const b = w.ball;
@@ -205,16 +209,19 @@ export function updateControl(w: World, dt: number): void {
     const dz = b.pos.z - cz;
     const dxz = Math.sqrt(dx * dx + dz * dz);
     const reach = CONTROL.reach + (p.stance ? CONTROL.stanceReachBonus : 0);
-    if (b.pos.y - p.pos.y > CONTROL.maxHeight) continue;
+    const rvx = b.vel.x - p.vel.x;
+    const rvy = b.vel.y - p.vel.y;
+    const rvz = b.vel.z - p.vel.z;
+    const rel = Math.sqrt(rvx * rvx + rvy * rvy + rvz * rvz);
+    // Feet and thighs; a soft ball at chest height is chested down (also frees a ball wedged
+    // between bodies and a wall).
+    const maxH = rel < CONTROL.chestMaxRel ? CONTROL.chestHeight : CONTROL.maxHeight;
+    if (b.pos.y - p.pos.y > maxH) continue;
     // A soft ball touching any part of the body can be cushioned, not just at the feet.
     const bx = b.pos.x - p.pos.x;
     const bz = b.pos.z - p.pos.z;
     const body = Math.sqrt(bx * bx + bz * bz);
     if (dxz > reach && body > CONTROL.bodyReach) continue;
-    const rvx = b.vel.x - p.vel.x;
-    const rvy = b.vel.y - p.vel.y;
-    const rvz = b.vel.z - p.vel.z;
-    const rel = Math.sqrt(rvx * rvx + rvy * rvy + rvz * rvz);
     const lim = p.stance ? CONTROL.stanceMaxRelSpeed : p.isGK ? CONTROL.gkMaxRelSpeed : CONTROL.maxRelSpeed;
     if (rel > lim) continue;
     const score = Math.min(dxz, body + 0.15);
