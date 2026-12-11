@@ -58,6 +58,7 @@ const scratch: BallState = {
   shotOnTarget: false,
   onGround: false,
   stuckT: 0,
+  ghostT: 0,
 };
 
 export function loadScratch(src: BallState): BallState {

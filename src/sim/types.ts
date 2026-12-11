@@ -175,6 +175,10 @@ export interface PlayerState {
 
   prevButtons: number;
   stats: PlayerStats;
+  /** Admin panel: fly (no gravity; Jump rises, Stance sinks). */
+  cheatFly: boolean;
+  /** Admin panel: every shot is steered into the opponent's net and passes through players. */
+  cheatGoal: boolean;
 }
 
 export interface BallState {
@@ -198,6 +202,8 @@ export interface BallState {
   onGround: boolean;
   /** Seconds a loose ball has sat motionless off the ground (lodged on bodies). */
   stuckT: number;
+  /** Seconds an auto-goal shot still passes through every player and keeper. */
+  ghostT: number;
 }
 
 export type MatchPhase = 'kickoff' | 'playing' | 'goal' | 'ended' | 'freeplay';

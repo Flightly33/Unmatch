@@ -23,6 +23,7 @@ import { Renderer } from './render/renderer';
 import { Stadium } from './render/stadium';
 import { activeControls, deviceHasTouch, effectiveControlStyle, saveSettings, type Settings } from './settings';
 import { TouchControls } from './input/touch';
+import { ADMIN_WORD, AdminPanel, SecretWord, type Cheats } from './ui/admin';
 import {
   LADDER_DURATION,
   LADDER_OVERTIME_LIMIT,
@@ -107,6 +108,8 @@ export class App {
   debugFreeze = false;
   /** On-screen touch controls (touch & touchpad style). */
   private readonly touch: TouchControls;
+  private readonly admin: AdminPanel;
+  private readonly adminWord = new SecretWord(ADMIN_WORD);
   /** Control style in effect ('auto' resolved by the device). */
   private controlStyle: 'touch' | 'legacy' = 'legacy';
   /** The last input was a finger: show the touch controls (touch style only). */
@@ -131,6 +134,7 @@ export class App {
     this.input = new InputManager(canvas, settings.bindings);
     this.hud = new Hud(uiRoot, settings.bindings);
     this.hud.setVisible(false);
+    this.admin = new AdminPanel(uiRoot, (c) => this.onCheats(c));
     this.touch = new TouchControls(uiRoot, {
       pause: () => this.input.trigger('pause'),
       ballCam: () => this.input.trigger('ballCam'),
@@ -264,6 +268,7 @@ export class App {
     window.addEventListener(
       'keydown',
       (e) => {
+        if (this.state === 'playing' && !e.repeat && this.adminWord.push(e.key)) this.toggleAdmin();
         if (this.touchActive && this.state === 'playing' && !e.repeat && !['Escape', 'ShiftLeft', 'ShiftRight', 'MetaLeft', 'MetaRight', 'AltLeft', 'AltRight', 'ControlLeft', 'ControlRight'].includes(e.code)) this.touchActive = false;
       },
       true,
@@ -474,7 +479,7 @@ export class App {
     try {
       const { NetClient } = await import('./net/netClient');
       if (id !== this.connectSeq) return;
-      const c = new NetClient(url, this.netEvents(() => c), this.onlineName());
+      const c = new NetClient(url, this.netEvents(() => c), this.onlineName(), this.account.token);
       client = c;
       this.pendingNet = c;
       await join(c);
@@ -589,6 +594,7 @@ export class App {
     this.audio.startCrowd();
     this.lastOpts = null;
     this.installSession(sess);
+    if (this.admin.state.fly || this.admin.state.goal) net.send('cheat', { ...this.admin.state });
     if (resuming) return; // reconnected mid-match: keep camera, menus and state as they are
     const me = sess.world.players[sess.humanId];
     this.camRig.setMode('follow');
@@ -863,6 +869,7 @@ export class App {
     // HUD.
     const showClickToPlay = this.state === 'playing' && !this.input.mouseActive && !this.testInput && this.controlStyle !== 'touch';
     this.updateTouch(w, s.humanId);
+    this.updateAdmin(w, s.humanId);
     if ((this.clickToPlay.style.display !== 'none') !== showClickToPlay) this.clickToPlay.style.display = showClickToPlay ? 'flex' : 'none';
     if (this.state === 'playing' || this.state === 'paused') {
       const { width, height } = this.renderer.size;
@@ -892,6 +899,38 @@ export class App {
   }
 
   /** Show/hide the touch controls and keep their labels in step with the play. */
+  // --- Admin panel (type the secret word in a match) -------------------------------------
+
+  private toggleAdmin(): void {
+    const open = !this.admin.open;
+    this.admin.setOpen(open);
+    if (!open) return;
+    this.admin.setNote(
+      this.session instanceof NetSession
+        ? 'Online: works only for admin accounts set on the server (ADMIN_USERS), and everyone in the room is told.'
+        : 'Offline: applies to you right away. Type the word again to close.',
+    );
+    // Free the mouse so the panel can be clicked, without pausing the game.
+    if (this.input.pointerLocked) {
+      this.lockReleasedForTouch = true;
+      document.exitPointerLock();
+    }
+  }
+
+  private onCheats(c: Cheats): void {
+    if (this.session instanceof NetSession) this.net?.send('cheat', c);
+  }
+
+  /** Offline: the panel's cheats ride on your player; the panel only shows during play. */
+  private updateAdmin(w: World, humanId: number): void {
+    if (this.admin.open && this.state !== 'playing' && this.state !== 'paused') this.admin.setOpen(false);
+    if (this.session instanceof NetSession) return;
+    const me = humanId >= 0 ? w.players[humanId] : undefined;
+    if (!me) return;
+    me.cheatFly = this.admin.state.fly;
+    me.cheatGoal = this.admin.state.goal;
+  }
+
   private updateTouch(w: World, humanId: number): void {
     const me = humanId >= 0 ? w.players[humanId] : undefined;
     const on = this.controlStyle === 'touch' && this.touchActive && this.state === 'playing' && !!me;

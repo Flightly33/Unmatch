@@ -4,7 +4,7 @@
 //  - Passes snap to a teammate inside an assist cone and lead them; otherwise go to the point.
 
 import { attackSign, ownGoalZ, raycastArena, type RayHit } from './arena';
-import { BALL, CONTROL, GK, PASS, SHOT } from './config';
+import { BALL, CHEAT, CONTROL, GK, PASS, SHOT } from './config';
 import { BallPath, predictBall } from './predict';
 import { registerTouch, releaseBall } from './possession';
 import { rngGauss } from './rng';
@@ -48,6 +48,10 @@ export function kickBall(
 ): void {
   const b = w.ball;
   releaseBall(w);
+  if (p.cheatGoal && SHOT_KINDS.has(kind)) {
+    autoGoalVelocity(w, p, vel, spin);
+    b.ghostT = CHEAT.ghostTime;
+  }
   b.vel.x = vel.x;
   b.vel.y = vel.y;
   b.vel.z = vel.z;
@@ -82,6 +86,27 @@ export function kickBall(
       }
     }
   }
+}
+
+const goalTarget = { x: 0, y: 0, z: 0 };
+
+/**
+ * Admin auto goal: a hard, straight strike into the far side of the opponent's net from the
+ * keeper, solved for gravity and drag. The ball then passes through players (ghostT).
+ */
+export function autoGoalVelocity(w: World, p: PlayerState, outVel: Vec3, outSpin: Vec3): void {
+  const a = w.arena;
+  const b = w.ball;
+  const defended = p.team === 0 ? 1 : 0;
+  const gz = ownGoalZ(a, defended);
+  let keeperX = 0;
+  for (const q of w.players) if (q.team === defended && q.isGK) keeperX = q.pos.x;
+  const side = keeperX > 0 ? -1 : keeperX < 0 ? 1 : b.pos.x >= 0 ? -1 : 1;
+  goalTarget.x = side * Math.max(0.3, a.goalHalfW - 0.6);
+  goalTarget.y = Math.min(a.goalH * 0.45, 1.1);
+  goalTarget.z = gz + Math.sign(gz) * Math.min(0.8, a.goalDepth * 0.5);
+  outSpin.x = outSpin.y = outSpin.z = 0;
+  solveLaunch(b.pos, goalTarget, CHEAT.autoGoalSpeed, outSpin, -20 * DEG, 30 * DEG, outVel);
 }
 
 /** Rotate a velocity by small yaw/pitch offsets (radians). */

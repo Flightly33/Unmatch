@@ -331,3 +331,16 @@ export const MATCH = {
   goalCelebration: 3.6,
   freeplayGoalReset: 2.0,
 } as const;
+
+/** Admin panel cheats (fly, auto goal). */
+export const CHEAT = {
+  flySpeed: 9,
+  flySprintSpeed: 14,
+  flyClimb: 7,
+  flyAccel: 40,
+  /** Highest a flier can go, below the arena ceiling. */
+  flyCeilingGap: 3,
+  autoGoalSpeed: 30,
+  /** Seconds an auto-goal shot ignores players (it reaches the net well before). */
+  ghostTime: 3,
+} as const;

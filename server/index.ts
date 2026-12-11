@@ -42,6 +42,8 @@ export interface StartOptions {
   trustProxy?: number;
   /** New ranked accounts per IP per hour (default 30). */
   registerPerHour?: number;
+  /** Account usernames allowed to use the admin panel (fly, auto goal) online. */
+  adminUsers?: string[];
 }
 
 export interface RunningServer {
@@ -62,6 +64,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   await store.init();
   const accounts = createAccountService(store);
   SoccerRoom.accounts = accounts;
+  SoccerRoom.adminUsers = new Set((opts.adminUsers ?? []).map((u) => u.trim().toLowerCase()).filter(Boolean));
 
   if (allowed.length) {
     matchMaker.controller.getCorsHeaders = (headers: Headers) => {
@@ -133,6 +136,7 @@ if (isMain) {
     allowedOrigins: (env.ALLOWED_ORIGINS || '').split(','),
     maxRooms: Number(env.MAX_ROOMS) || 50,
     trustProxy: env.TRUST_PROXY === undefined ? 1 : Number(env.TRUST_PROXY) || 0,
+    adminUsers: (env.ADMIN_USERS || '').split(','),
   })
     .then((s) => {
       if (!env.DATABASE_URL) console.warn('Ranked accounts are kept in memory (no DATABASE_URL): they reset when the server restarts.');

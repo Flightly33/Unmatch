@@ -82,6 +82,11 @@ export class SoccerRoom extends Room {
   static accounts: AccountService | null = null;
   /** Accounts currently in any ranked room: one ranked match at a time per account. */
   static readonly rankedAccounts = new Set<number>();
+  /** Lower-case usernames allowed to use the admin panel online (ADMIN_USERS). */
+  static adminUsers = new Set<string>();
+  /** Sessions signed in as an admin account, and the cheats each has switched on. */
+  private readonly admins = new Set<string>();
+  private readonly cheats = new Map<string, { fly: boolean; goal: boolean }>();
 
   /** RankedRoom sets this: ranked rules instead of quick match / private room rules. */
   protected readonly ranked: boolean = false;
@@ -149,6 +154,7 @@ export class SoccerRoom extends Room {
       if (DIFFICULTIES.includes(msg.difficulty as RoomSettings['difficulty'])) this.settings.difficulty = msg.difficulty as RoomSettings['difficulty'];
       this.broadcastLobby();
     });
+    this.onMessage(MSG.cheat, (client, msg: { fly?: unknown; goal?: unknown }) => this.onCheat(client, msg));
     this.setTimestep((dtMs) => this.update(dtMs), 1000 / 60);
   }
 
@@ -156,7 +162,12 @@ export class SoccerRoom extends Room {
     if (!options || options.protocol !== PROTOCOL_VERSION || options.layout !== layoutSignature()) {
       throw new ServerError(4010, 'This copy of the game is out of date for this server. Reload the page to update.');
     }
-    if (!this.ranked) return true;
+    if (!this.ranked) {
+      // Optional sign-in outside ranked: only used to recognise admins.
+      if (!options.token || !SoccerRoom.accounts || SoccerRoom.adminUsers.size === 0) return true;
+      const acct = await SoccerRoom.accounts.accountForToken(options.token).catch(() => null);
+      return acct ?? true;
+    }
     const svc = SoccerRoom.accounts;
     if (!svc) throw new ServerError(4013, 'Ranked play is not set up on this server.');
     const account = await svc.accountForToken(options.token);
@@ -166,7 +177,9 @@ export class SoccerRoom extends Room {
   }
 
   override onJoin(client: Client, options: JoinOptions): void {
-    const account = this.ranked ? (client.auth as Account) : null;
+    const signedIn = client.auth && typeof client.auth === 'object' ? (client.auth as Account) : null;
+    if (signedIn && SoccerRoom.adminUsers.has(signedIn.username.toLowerCase())) this.admins.add(client.sessionId);
+    const account = this.ranked ? signedIn : null;
     if (account && SoccerRoom.rankedAccounts.has(account.id)) throw new ServerError(4012, 'You are already in a ranked match (maybe in another tab).');
     const seat = this.pickSeat(typeof options?.team === 'number' ? options.team : -1);
     if (!seat) throw new ServerError(4005, 'That room is full.');
@@ -193,6 +206,7 @@ export class SoccerRoom extends Room {
       // A bot plays the seat until the person is back.
       const p = this.world?.players[this.seats.indexOf(seat)];
       if (p) p.isBot = true;
+      this.applyCheats();
       this.notice(`${seat.name} lost connection`);
     }
     this.broadcastLobby();
@@ -220,6 +234,8 @@ export class SoccerRoom extends Room {
   override onLeave(client: Client): void {
     const seat = this.seatOf(client.sessionId);
     this.conns.delete(client.sessionId);
+    this.admins.delete(client.sessionId);
+    this.cheats.delete(client.sessionId);
     if (seat?.account) {
       SoccerRoom.rankedAccounts.delete(seat.account.id);
       // Leaving a ranked match before the end counts as a loss with a penalty.
@@ -312,6 +328,37 @@ export class SoccerRoom extends Room {
     if (!p) return;
     p.isBot = false;
     p.name = seat.name;
+    this.applyCheats();
+  }
+
+  // -------------------------------------------------------------------------------------
+  // Admin panel (fly, auto goal): only accounts listed in ADMIN_USERS, announced to everyone.
+
+  private onCheat(client: Client, msg: { fly?: unknown; goal?: unknown }): void {
+    if (!this.admins.has(client.sessionId)) {
+      client.send(MSG.notice, { text: 'The admin panel only works online for admin accounts on this server' });
+      return;
+    }
+    const before = this.cheats.get(client.sessionId) ?? { fly: false, goal: false };
+    const next = { fly: msg?.fly === true, goal: msg?.goal === true };
+    this.cheats.set(client.sessionId, next);
+    this.applyCheats();
+    const name = this.seatOf(client.sessionId)?.name ?? 'Admin';
+    if (next.fly !== before.fly) this.notice(`Admin: ${name} turned fly ${next.fly ? 'on' : 'off'}`);
+    if (next.goal !== before.goal) this.notice(`Admin: ${name} turned auto goal ${next.goal ? 'on' : 'off'}`);
+  }
+
+  /** Copy each connected admin's cheats onto their player; everyone else plays clean. */
+  private applyCheats(): void {
+    const w = this.world;
+    if (!w) return;
+    this.seats.forEach((seat, i) => {
+      const p = w.players[i];
+      if (!p) return;
+      const c = seat.sessionId && seat.connected ? this.cheats.get(seat.sessionId) : undefined;
+      p.cheatFly = !!c?.fly;
+      p.cheatGoal = !!c?.goal;
+    });
   }
 
   // -------------------------------------------------------------------------------------
@@ -345,6 +392,7 @@ export class SoccerRoom extends Room {
     this.acc = 0;
     this.ticks = 0;
     this.endedFor = 0;
+    this.applyCheats();
     for (const client of this.clients) client.send(MSG.match, this.matchStartFor(client.sessionId));
     this.broadcastLobby();
   }

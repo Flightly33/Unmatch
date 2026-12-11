@@ -81,6 +81,10 @@ Legend: [x] done & tested · [~] partial · [ ] not started
       by `skillParams` in `src/sim/ai/difficulty.ts`, which interpolates from a below-Rookie set
       to an above-Elite set. 3-minute matches with golden goal capped at 2 minutes. A pending
       marker turns a quit or a reload into a forfeit.
+- [x] Admin panel (`src/client/ui/admin.ts`, typed word "ender"): `cheatFly` / `cheatGoal` on
+      PlayerState (replicated like any field) and `ghostT` on the ball (an auto-goal shot ignores
+      bodies and keepers). Online the server sets them only for `ADMIN_USERS` accounts
+      (protocol 5).
 - [x] Control styles: Auto / Touch & touchpad / Legacy (`src/client/settings.ts`). Touch uses
       `src/client/input/touch.ts` (Pointer Events: floating joystick, look drag, context
       buttons) and a keyboard layout that needs no mouse (arrow-key and two-finger-swipe camera,
@@ -127,7 +131,7 @@ Legend: [x] done & tested · [~] partial · [ ] not started
 
 ## Verification log
 
-- `npm test`: 112 tests (see README → Testing). Earlier 65-test breakdown: 41 sim (physics, mechanics, skills, match flow, determinism, full bot
+- `npm test`: 118 tests (see README → Testing). Earlier 65-test breakdown: 41 sim (physics, mechanics, skills, match flow, determinism, full bot
   matches), 10 controls (Simple mapping, right-mouse curve), 7 network codec/prediction, 3 real-server integration, 4 sample loader
   (silence trim, seamless loop, every sound file present with credits).
 - `npm run test:e2e:online`: two browser profiles play an online match through the real server

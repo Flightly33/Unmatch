@@ -49,13 +49,15 @@ export class NetClient {
     url: string,
     private readonly ev: NetEvents,
     private readonly playerName: string,
+    /** Sign-in token, if any: lets the server recognise admin accounts in any room. */
+    private readonly token = '',
   ) {
     this.url = url;
     this.client = new Client(url);
   }
 
   private opts(extra: Partial<JoinOptions> = {}): JoinOptions {
-    return { name: this.playerName, protocol: PROTOCOL_VERSION, layout: layoutSignature(), ...extra };
+    return { name: this.playerName, protocol: PROTOCOL_VERSION, layout: layoutSignature(), ...(this.token ? { token: this.token } : {}), ...extra };
   }
 
   async quickMatch(teamSize: number): Promise<void> {

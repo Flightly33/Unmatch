@@ -27,6 +27,7 @@ export function createBall(): BallState {
     shotOnTarget: false,
     onGround: true,
     stuckT: 0,
+    ghostT: 0,
   };
 }
 
@@ -40,6 +41,7 @@ export function placeBall(b: BallState, x: number, y: number, z: number): void {
   b.held = false;
   b.shotBy = -1;
   b.shotOnTarget = false;
+  b.ghostT = 0;
 }
 
 /** Integrate one (sub)step of free ball motion including ground contact. No walls. */

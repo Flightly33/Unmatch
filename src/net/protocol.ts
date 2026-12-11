@@ -9,7 +9,7 @@
 import { BTN, type Difficulty, type MatchConfig, type PlayerInput, type RosterEntry, type TeamId } from '../sim';
 
 /** Bump whenever the message formats or the simulation's state layout change. */
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 export const ROOM_NAME = 'soccer';
 /** Server ticks per snapshot (60 Hz sim -> 30 Hz snapshots). */
 export const SNAPSHOT_EVERY = 2;
@@ -35,6 +35,8 @@ export const MSG = {
   settings: 'settings',
   /** server -> client: RankResult after a ranked match (see ranks.ts). */
   rankResult: 'rank',
+  /** client -> server: admin panel { fly, goal }; honoured only for admin accounts. */
+  cheat: 'cheat',
 } as const;
 
 export const TEAM_SIZES = [1, 2, 3, 4, 5] as const;
@@ -65,7 +67,7 @@ export interface JoinOptions extends Partial<RoomSettings> {
   /** Simulation layout signature (catches a stale cached client talking to a newer server). */
   layout?: string;
   team?: number;
-  /** Ranked rooms: the sign-in token from the account API. */
+  /** Sign-in token from the account API: required in ranked, and identifies admins anywhere. */
   token?: string;
 }
 

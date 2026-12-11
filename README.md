@@ -203,6 +203,24 @@ on the touch screen. Browsers can't see the touchpad's scroll-direction setting,
 the wrong way, turn on **Reverse two-finger swipe** in Settings → Controls. Ctrl is left unbound
 on purpose, because Ctrl+W closes the browser tab.
 
+## Admin panel (fly, auto goal)
+
+Type **ender** on the keyboard during a match to open the admin panel. Type it again, or press
+×, to close it. Opening it frees the mouse so you can click the switches, and the game keeps
+running.
+- **Fly:** hold Jump to rise, Stance to sink (Q in Simple, X in the touchpad layout), and
+  Sprint to fly faster. Let go of both to hover.
+- **Auto goal:** every shot, volley or header flies hard into the far side of the opponent's
+  net from wherever you are, even aimed the wrong way. It passes through players and the
+  keeper.
+
+**Offline** (Free Play, Bot Match, Keeper Practice, Bot Ladder) it works for anyone.
+**Online** the server decides, so it works only for ranked accounts listed in the server's
+`ADMIN_USERS` setting. Sign in to that account (Ranked on the main menu) before joining any
+room. Everyone in the room gets a notice when an admin turns a cheat on or off. Anyone can find
+the word in the game's code, so the server check is the only real protection: keep
+`ADMIN_USERS` to accounts you trust. Cheats in a ranked match still count toward the ratings.
+
 ## Bot Ladder
 
 **Bot Ladder** on the main menu is a ranked climb against bots that works offline. It uses the
@@ -353,7 +371,7 @@ changes, and the crowd recording is turned into a seamless loop at runtime. The 
 
 ## Testing
 
-- `npm test` runs 112 tests. 59 are simulation tests covering ball physics (bounce decay, rolling
+- `npm test` runs 118 tests. 63 are simulation tests covering ball physics (bounce decay, rolling
   distance, walls, posts, crossbar, curve, a fuzz test that the ball never leaves the arena),
   movement (acceleration curves, braking steps, cut classes, arcs, the sprint reversal pivot,
   no diagonal bonus, Surge, low stamina weakening but never disabling), possession
@@ -364,7 +382,9 @@ changes, and the crowd recording is turned into a seamless loop at runtime. The 
   smother claims a loose ball, the sideways shuffle), shift lock (backpedal and strafe facing,
   stopping distance, quick reversals, keeping the ball while strafing), match flow and golden goal (and its optional time limit), determinism, and
   complete bot-vs-bot matches (1v1, 2v2, 5v5, and 3v3 at all three difficulties)
-  checked for stuck balls, escapes, NaNs and bots that never shoot or pass. The rest cover:
+  checked for stuck balls, escapes, NaNs and bots that never shoot or pass, plus the admin
+  cheats (auto goal scores from anywhere through a keeper and a defender; fly rises, hovers
+  and lands). The rest cover:
   - the Simple control mapping;
   - the Bot Ladder: RP maths, the demotion rule, forfeits, a broken or tampered save, bot
     skill scaling smoothly from below Rookie to above Elite, and full ladder matches at
@@ -381,6 +401,8 @@ changes, and the crowd recording is turned into a seamless loop at runtime. The 
     duplicate names, wrong passwords, sign-out), ranked rooms refusing signed-out players
     and double queueing, a full 1v1 recorded on the server, and a leaver's penalty. Set
     `TEST_DATABASE_URL` to run these against a real Postgres instead of memory;
+  - the admin panel online: only `ADMIN_USERS` accounts can turn cheats on, the room is told,
+    and a bad token still joins without admin rights;
   - the sample loader (silence trimming, the seamless crowd loop) and that every sound file
     the game asks for exists, with credits.
 - `npm run test:e2e` boots the game in headless Chromium and plays through it:
@@ -605,6 +627,7 @@ machine.
 | `MAX_ROOMS` | `50` | Cap on simultaneous rooms (each match costs a little CPU) |
 | `DATABASE_URL` | none | **Secret.** Postgres connection string for ranked accounts. Set it in the server host's environment settings only. Unset means ranks are kept in memory and reset on restart |
 | `DATABASE_SSL` | `verify` | `no-verify` for providers with their own certificate authority, `off` for a local database. Overrides `sslmode` in the URL |
+| `ADMIN_USERS` | none | Comma-separated ranked account names allowed to use the admin panel (fly, auto goal) online, e.g. `YourName`. Unset means nobody can cheat online |
 | `TRUST_PROXY` | `1` | Proxy hops in front of the server (Render, Fly: 1). Used so the sign-in rate limits see real visitor addresses. Use `0` when nothing sits in front |
 
 The server never trusts the client:

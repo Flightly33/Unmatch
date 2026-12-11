@@ -5,7 +5,7 @@
 // All tuning lives in config.ts (MOVE). Deterministic: the server and every client run it.
 
 import { constrainPlayer, inBox, ownGoalZ, wallDistance, type SdfOut } from './arena';
-import { GRAVITY, MOVE, PLAYER } from './config';
+import { CHEAT, GRAVITY, MOVE, PLAYER } from './config';
 import { BTN, type PlayerInput, type PlayerState, type RosterEntry, type World } from './types';
 import { angleDiff, clamp, lerp, turnToward, v3, yawOf } from './vec';
 
@@ -67,6 +67,8 @@ export function createPlayer(id: number, entry: RosterEntry, slot: number): Play
     noTouch: 0,
     holdTime: 0,
     prevButtons: 0,
+    cheatFly: false,
+    cheatGoal: false,
     stats: {
       goals: 0,
       assists: 0,
@@ -425,7 +427,16 @@ export function updateLocomotion(w: World, p: PlayerState, inp: PlayerInput, dt:
   } else {
     p.cutT = 0;
     if (p.loco === 'pivot' || p.loco === 'brake') p.loco = 'move';
-    if (!scripted && !p.onGround && mag > 0.05) {
+    if (!scripted && !p.onGround && p.cheatFly) {
+      // Flying: full control in the air, quicker with Sprint.
+      const fast = (inp.buttons & BTN.SPRINT) !== 0;
+      const top = (fast ? CHEAT.flySprintSpeed : CHEAT.flySpeed) * mag;
+      const k = CHEAT.flyAccel * dt;
+      const tx = mag > 0.05 ? (mx / mag) * top : 0;
+      const tz = mag > 0.05 ? (mz / mag) * top : 0;
+      p.vel.x += clamp(tx - p.vel.x, -k, k);
+      p.vel.z += clamp(tz - p.vel.z, -k, k);
+    } else if (!scripted && !p.onGround && mag > 0.05) {
       // Limited air control.
       const tx = (mx / mag) * Math.max(s, M.jogSpeed * mag);
       const tz = (mz / mag) * Math.max(s, M.jogSpeed * mag);
@@ -473,7 +484,22 @@ export function updateLocomotion(w: World, p: PlayerState, inp: PlayerInput, dt:
   }
 
   // Vertical motion.
-  if (!p.onGround) p.vel.y -= GRAVITY * dt;
+  if (p.cheatFly && !scripted && !frozen) {
+    // Hold Jump to rise, Stance to sink; let go of both to hover.
+    const up = (inp.buttons & BTN.JUMP) !== 0;
+    const down = (inp.buttons & BTN.STANCE) !== 0;
+    if (up && p.onGround) p.onGround = false;
+    if (!p.onGround) {
+      const want = up && !down ? CHEAT.flyClimb : down && !up ? -CHEAT.flyClimb : 0;
+      const k = CHEAT.flyAccel * dt;
+      p.vel.y += clamp(want - p.vel.y, -k, k);
+      const top = w.arena.ceiling - CHEAT.flyCeilingGap;
+      if (p.pos.y > top && p.vel.y > 0) {
+        p.pos.y = top;
+        p.vel.y = 0;
+      }
+    }
+  } else if (!p.onGround) p.vel.y -= GRAVITY * dt;
   p.pos.x += p.vel.x * dt;
   p.pos.y += p.vel.y * dt;
   p.pos.z += p.vel.z * dt;

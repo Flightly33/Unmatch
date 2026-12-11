@@ -289,12 +289,12 @@ export function stepWorld(w: World, inputs: ReadonlyArray<PlayerInput | undefine
       for (let s = 0; s < BALL_SUBSTEPS; s++) {
         integrateBall(b, h, w.events);
         collideBallArena(b, w.arena, w.events);
-        if (b.owner < 0) {
+        if (b.owner < 0 && b.ghostT <= 0) {
           for (const p of w.players) {
             if (p.isGK && keeperHands(w, p)) break;
           }
         }
-        if (!b.held) {
+        if (!b.held && b.ghostT <= 0) {
           for (const p of w.players) {
             if (p.id === b.owner || p.noTouch > 0) continue;
             collideBallBody(w, p);
@@ -305,7 +305,8 @@ export function stepWorld(w: World, inputs: ReadonlyArray<PlayerInput | undefine
         if (b.held) break;
       }
     }
-    updateControl(w, DT);
+    if (b.ghostT > 0) b.ghostT = Math.max(0, b.ghostT - DT);
+    else updateControl(w, DT);
     dislodgeBall(w);
   }
   w.tick++;
