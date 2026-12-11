@@ -11,14 +11,14 @@ concurrency:
   group: pages
   cancel-in-progress: true
 jobs:
-build:
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
+cache: npm
       - run: npm ci
       - run: npm run build
         env:
@@ -27,7 +27,7 @@ build:
         with:
           path: dist
   deploy:
-needs: build
+    needs: build
     runs-on: ubuntu-latest
     environment:
       name: github-pages
