@@ -461,6 +461,15 @@ it out. Free Render servers restart often, so for real use add a free Postgres d
 4. Check `https://your-server.onrender.com/health`. It should say `"ranked":"database"`.
    `"memory"` means `DATABASE_URL` isn't set.
 
+**On Railway:** in the project that runs the server, click **+ New → Database → PostgreSQL**.
+Then open the game service → **Variables** and add `DATABASE_URL` with the value
+`${{Postgres.DATABASE_URL}}`, which links Railway's database without copying the password
+anywhere. Railway redeploys the service. Check `/health` as in step 4.
+
+If the server log shows `The server does not support SSL connections`, add
+`DATABASE_SSL=off`. That's fine only for a database reached over the host's private
+network, like Railway's internal address.
+
 If the server log shows a certificate error such as `self-signed certificate in certificate
 chain` (some providers' connection poolers, e.g. Supabase's, use their own certificate
 authority), add `DATABASE_SSL=no-verify`. The connection stays encrypted but the certificate
