@@ -76,6 +76,15 @@ Legend: [x] done & tested · [~] partial · [ ] not started
 - [x] Modes: Quick Match, Bot Match 1v1-5v5, Free Play (AI keeper / empty net, ball + cross tools),
       Keeper Practice (`src/client/game/keeperDrill.ts`: a bot striker whose input the drill
       writes before each step; offline only)
+- [x] Bot Ladder (`src/client/game/ladder.ts`): Bronze III to Legend in 100 RP divisions, saved in
+      localStorage, separate from online Ranked. Bot skill is a 0..1 value per division, mapped
+      by `skillParams` in `src/sim/ai/difficulty.ts`, which interpolates from a below-Rookie set
+      to an above-Elite set. 3-minute matches with golden goal capped at 2 minutes. A pending
+      marker turns a quit or a reload into a forfeit.
+- [x] Control styles: Auto / Touch & touchpad / Legacy (`src/client/settings.ts`). Touch uses
+      `src/client/input/touch.ts` (Pointer Events: floating joystick, look drag, context
+      buttons) and a keyboard layout that needs no mouse (arrow-key and two-finger-swipe camera,
+      no Ctrl). It has its own bindings, so switching back to Legacy loses nothing.
 - [~] Main menu, pause, results + rematch, settings (gameplay/graphics/audio/rebinding), controls guide
       done; customization not started
 
@@ -118,7 +127,7 @@ Legend: [x] done & tested · [~] partial · [ ] not started
 
 ## Verification log
 
-- `npm test`: 92 tests (see README → Testing). Earlier 65-test breakdown: 41 sim (physics, mechanics, skills, match flow, determinism, full bot
+- `npm test`: 112 tests (see README → Testing). Earlier 65-test breakdown: 41 sim (physics, mechanics, skills, match flow, determinism, full bot
   matches), 10 controls (Simple mapping, right-mouse curve), 7 network codec/prediction, 3 real-server integration, 4 sample loader
   (silence trim, seamless loop, every sound file present with credits).
 - `npm run test:e2e:online`: two browser profiles play an online match through the real server
@@ -130,8 +139,14 @@ Legend: [x] done & tested · [~] partial · [ ] not started
   Also run against the production build (minified client + bundled server + `npm ci --omit=dev`).
 - `npm run test:e2e`: headless Chromium plays through the real UI (menus, recorded sounds
   decoding, a Free Play goal that plays a recorded kick, pause, 1v1 match to results, rematch,
-  quality switch, key rebinding), failing on any page error. Also run against the production
-  build (`vite preview`).
+  quality switch, key rebinding, a Bot Ladder win and forfeit, and a touch-screen browser
+  context), failing on any page error. Also run against the production build (`vite preview`).
+- Touch controls checked in Chromium with touch emulation (`hasTouch` plus CDP multi-touch
+  events). Checked by screenshot and by reading the game's state: the joystick and sprint, the
+  stick and a camera drag held together, the shoot and pass labels changing while charging,
+  BALL/CROSS, the on-screen pause, the controls guide and settings, and Revert to legacy. The
+  touchpad layout was checked in a desktop context with Touch forced on: arrows and wheel
+  events turn the camera, and Space charges and shoots.
 - Graphics pass checked by screenshots (gameplay at High and Medium, menu, player close-ups
   from front/back/face for all six 3v3 players, crowd calm vs cheering) and by counting draw
   calls and triangles against the previous commit in the same harness.
@@ -159,7 +174,12 @@ Legend: [x] done & tested · [~] partial · [ ] not started
 - **Openverse**: anonymous API use is rate limited per IP, and this environment's shared IP was
   throttled for about 10 hours after one search, so only the kick search's results were used.
   `scripts/sfx/openverse_search.py` can fetch the rest later (or with an API token).
-- **No touch controls**; phones/tablets are not supported yet.
+- **Touch controls are only tested with emulated touch**, not on a real Surface Pro, tablet or
+  phone. Button sizes, palm rejection, Windows edge swipes and the two-finger swipe speed may
+  need tuning. The layout assumes landscape; phones in portrait are not supported.
+- **Bot Ladder progress is per browser** (localStorage): another device or cleared site data
+  starts over, and a player can edit it. That's acceptable for a single-player ladder, but it
+  is not a competitive record.
 - **Characters are segmented figures** (no skinning): sculpted and painted now, but joints can
   still show creases in extreme poses. Art direction is an open question; the rig's joint set
   allows swapping in skinned glTF later.

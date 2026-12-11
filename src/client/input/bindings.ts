@@ -19,7 +19,11 @@ export type ActionName =
   | 'dive'
   | 'dash'
   | 'tackle'
-  | 'ballCam';
+  | 'ballCam'
+  | 'lookLeft'
+  | 'lookRight'
+  | 'lookUp'
+  | 'lookDown';
 
 export interface ActionInfo {
   label: string;
@@ -54,26 +58,47 @@ export const ACTIONS: Record<ActionName, ActionInfo> = {
   dash: { label: 'Surge', help: 'A short burst above sprint speed (costs stamina, then a cooldown; weaker when tired)', bit: BTN.DASH },
   tackle: { label: 'Standing tackle', help: 'Poke the ball off an opponent (also on Shoot when one is close)', bit: BTN.TACKLE },
   ballCam: { label: 'Ball camera', help: 'Toggle camera tracking the ball', bit: 0 },
+  lookLeft: { label: 'Turn camera left', help: 'Keyboard camera (touchpad layout)', bit: 0 },
+  lookRight: { label: 'Turn camera right', help: '', bit: 0 },
+  lookUp: { label: 'Look up', help: '', bit: 0 },
+  lookDown: { label: 'Look down', help: '', bit: 0 },
 };
 
 export const ACTION_ORDER: ActionName[] = [
   'forward', 'back', 'left', 'right', 'sprint', 'shoot', 'pass', 'lob', 'push', 'jump',
-  'slide', 'stance', 'dive', 'dash', 'tackle', 'ballCam',
+  'slide', 'stance', 'dive', 'dash', 'tackle', 'ballCam', 'lookLeft', 'lookRight', 'lookUp', 'lookDown',
 ];
+
+/** Actions the Advanced scheme lists (keyboard camera keys belong to the touchpad layout). */
+const ADVANCED_ACTIONS: readonly ActionName[] = ACTION_ORDER.filter((a) => !a.startsWith('look'));
 
 export type Bindings = Record<ActionName, string[]>;
 
 /**
- * Simple (default): fewer keys, with context deciding what a key does. C slides, or dives
- * as the keeper; E pushes the ball ahead and surges after it when you have it, and surges
- * when you don't; Pass tapped passes, held with the ball at your feet lobs; Q is defensive
- * stance, or close control with the ball. Advanced: every action on its own key.
+ * Simple (default for mouse and keyboard): fewer keys, with context deciding what a key does.
+ * C slides, or dives as the keeper; E pushes the ball ahead and surges after it when you have
+ * it, and surges when you don't; Pass tapped passes, held with the ball at your feet lobs; Q
+ * is defensive stance, or close control with the ball. Advanced: every action on its own key.
+ * Touchpad: the Simple meanings on keys a left hand reaches (Space shoots, E passes), so a
+ * laptop trackpad only has to aim; arrow keys and a two-finger swipe also turn the camera.
+ * Used by the touch & touchpad control style.
  */
-export type ControlScheme = 'simple' | 'advanced';
+export type ControlScheme = 'simple' | 'advanced' | 'touchpad';
+
+/** Schemes where context picks a key's meaning (Simple and the touchpad layout). */
+export function isContextScheme(scheme: ControlScheme): boolean {
+  return scheme !== 'advanced';
+}
 
 /** Actions shown (guides, rebinding) in the Simple scheme; the others still work if pressed. */
 export const SIMPLE_ACTIONS: readonly ActionName[] = [
   'forward', 'back', 'left', 'right', 'sprint', 'shoot', 'pass', 'jump', 'slide', 'push', 'stance', 'ballCam',
+];
+
+/** Actions shown for the touchpad layout (keyboard of the touch & touchpad style). */
+export const TOUCHPAD_ACTIONS: readonly ActionName[] = [
+  'forward', 'back', 'left', 'right', 'lookLeft', 'lookRight', 'lookUp', 'lookDown',
+  'sprint', 'shoot', 'pass', 'jump', 'slide', 'push', 'stance', 'ballCam',
 ];
 
 /** Label/help overrides for actions whose meaning widens in the Simple scheme. */
@@ -85,14 +110,21 @@ export const SIMPLE_INFO: Partial<Record<ActionName, { label: string; help: stri
   stance: { label: 'Stance / close control', help: 'Hold. Without the ball: defensive stance. With it: close-control dribble, tight to your feet, quick side-steps' },
 };
 
+/** Touchpad layout help: Pass is a key there, so curving says so. */
+export const TOUCHPAD_INFO: Partial<Record<ActionName, { label: string; help: string }>> = {
+  shoot: { label: 'Shoot / tackle', help: 'Hold to charge, release to shoot at the crosshair. Press Pass while charging to curl it (A/D pick the side). Without the ball: volley, header, or tackle. A trackpad click also shoots' },
+  pass: { label: 'Pass / lob', help: 'Tap to pass toward the crosshair (snaps to a teammate). Hold with the ball at your feet to lob. While charging a shot: curl it' },
+  lookLeft: { label: 'Turn camera left', help: 'Or move a finger on the trackpad (click the game first), or swipe with two fingers' },
+};
+
 export function actionInfo(a: ActionName, scheme: ControlScheme): { label: string; help: string } {
   const base = ACTIONS[a];
-  const o = scheme === 'simple' ? SIMPLE_INFO[a] : undefined;
+  const o = scheme === 'touchpad' ? TOUCHPAD_INFO[a] ?? SIMPLE_INFO[a] : scheme === 'simple' ? SIMPLE_INFO[a] : undefined;
   return { label: o?.label ?? base.label, help: o?.help ?? base.help };
 }
 
 export function schemeActions(scheme: ControlScheme): readonly ActionName[] {
-  return scheme === 'simple' ? SIMPLE_ACTIONS : ACTION_ORDER;
+  return scheme === 'simple' ? SIMPLE_ACTIONS : scheme === 'touchpad' ? TOUCHPAD_ACTIONS : ADVANCED_ACTIONS;
 }
 
 export const DEFAULT_BINDINGS: Bindings = {
@@ -113,6 +145,37 @@ export const DEFAULT_BINDINGS: Bindings = {
   tackle: ['Mouse1'],
   // The brief also listed C for ball camera, which collides with slide tackle; V is free.
   ballCam: ['KeyV'],
+  lookLeft: [],
+  lookRight: [],
+  lookUp: [],
+  lookDown: [],
+};
+
+/**
+ * Touchpad layout: every action within reach of a left hand on W A S D, so the right hand only
+ * aims (trackpad, two-finger swipe, or the arrow keys). Mouse buttons still work as well.
+ */
+export const DEFAULT_TOUCHPAD_BINDINGS: Bindings = {
+  forward: ['KeyW'],
+  back: ['KeyS'],
+  left: ['KeyA'],
+  right: ['KeyD'],
+  sprint: ['ShiftLeft'],
+  shoot: ['Space', 'Mouse0'],
+  pass: ['KeyE', 'Mouse2'],
+  lob: [],
+  push: ['KeyQ'],
+  jump: ['KeyF'],
+  slide: ['KeyC'],
+  stance: ['KeyX'],
+  dive: [],
+  dash: [],
+  tackle: [],
+  ballCam: ['KeyV'],
+  lookLeft: ['ArrowLeft'],
+  lookRight: ['ArrowRight'],
+  lookUp: ['ArrowUp'],
+  lookDown: ['ArrowDown'],
 };
 
 /** Keys the game reserves (never rebindable): menu/pause, help overlay, practice tools. */

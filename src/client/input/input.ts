@@ -1,9 +1,9 @@
-// Keyboard / mouse (pointer lock) / gamepad input. Produces the sim's PlayerInput each tick:
-// camera-relative movement, the camera aim ray, and a held-button mask. Presses shorter
+// Keyboard / mouse (pointer lock) / gamepad / touch input. Produces the sim's PlayerInput each
+// tick: camera-relative movement, the camera aim ray, and a held-button mask. Presses shorter
 // than a sim tick are latched so quick taps are never lost between fixed steps.
 
 import { BTN, type PlayerInput } from '../../sim';
-import { ACTIONS, ACTION_ORDER, GAMEPAD, type ActionName, type Bindings, type ControlScheme } from './bindings';
+import { ACTIONS, ACTION_ORDER, GAMEPAD, isContextScheme, type ActionName, type Bindings, type ControlScheme } from './bindings';
 import { CurveGate, SimpleMapper, type InputContext } from './simple';
 
 export interface LookDelta {
@@ -12,6 +12,22 @@ export interface LookDelta {
 }
 
 export type { InputContext };
+
+/** Another input device feeding the same buttons, stick and camera (the touch controls). */
+export interface ExtraInput {
+  heldBits(): number;
+  takeLatched(): number;
+  /** Stick forward/right in -1..1, or null when not in use. */
+  move(): { f: number; r: number } | null;
+  /** Camera turn since the last call (radians). */
+  takeLook(): { yaw: number; pitch: number };
+}
+
+/** Keyboard camera (touchpad layout arrows): turn rates in rad/s at full speed. */
+export const KEY_LOOK_YAW = 2.6;
+export const KEY_LOOK_PITCH = 1.3;
+/** Two-finger swipe (wheel events): radians per pixel of scroll. */
+export const WHEEL_LOOK_K = 0.0032;
 
 export class InputManager {
   private readonly held = new Set<string>();
@@ -31,6 +47,8 @@ export class InputManager {
   shiftLock = true;
   padSensitivity = 1;
   invertY = false;
+  /** Flip the two-finger swipe direction (touchpads set to reverse scrolling). */
+  reverseSwipe = false;
   /** Set while a rebinding prompt is open so keys are captured there instead. */
   captureHandler: ((code: string) => void) | null = null;
   gamepadConnected = false;
@@ -42,6 +60,11 @@ export class InputManager {
   private freeMouse = false;
   private freeActive = false;
   private everLocked = false;
+  /** Touch controls, when the touch & touchpad style is on. */
+  touch: ExtraInput | null = null;
+  private wheelDX = 0;
+  private wheelDY = 0;
+  private keyLookT = 0;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -59,6 +82,7 @@ export class InputManager {
     });
     document.addEventListener('pointerlockerror', () => this.lockFailed());
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    window.addEventListener('wheel', this.onWheel, { passive: false });
     window.addEventListener('gamepadconnected', () => (this.gamepadConnected = true));
     window.addEventListener('gamepaddisconnected', () => (this.gamepadConnected = this.findPad() !== null));
   }
@@ -188,6 +212,23 @@ export class InputManager {
     this.mouseDY += e.movementY;
   };
 
+  /**
+   * Touchpad layout: a two-finger swipe turns the camera, no click or pointer lock needed.
+   * Pinch zoom (ctrl + wheel) is left alone.
+   */
+  private onWheel = (e: WheelEvent): void => {
+    if (!this.enabled || this.scheme !== 'touchpad' || e.ctrlKey) return;
+    e.preventDefault();
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+    this.wheelDX += Math.max(-200, Math.min(200, e.deltaX * unit));
+    this.wheelDY += Math.max(-200, Math.min(200, e.deltaY * unit));
+  };
+
+  /** Add a one-shot client action (touch buttons: pause, ball cam). */
+  trigger(name: 'pause' | 'ballCam' | 'practiceBall' | 'practiceCross'): void {
+    this.oneShots.add(name);
+  }
+
   consume(name: string): boolean {
     return this.oneShots.delete(name);
   }
@@ -201,10 +242,34 @@ export class InputManager {
   /** Call once per rendered frame: polls the gamepad and returns camera look deltas. */
   poll(dt: number): LookDelta {
     const k = 0.0022 * this.mouseSensitivity;
+    const inv = this.invertY ? -1 : 1;
     let yaw = -this.mouseDX * k;
-    let pitch = -this.mouseDY * k * (this.invertY ? -1 : 1);
+    let pitch = -this.mouseDY * k * inv;
     this.mouseDX = 0;
     this.mouseDY = 0;
+    // Two-finger swipe (touchpad layout). With Windows' default touchpad scrolling the
+    // content follows the fingers, so a swipe to the right arrives as negative deltaX: map it
+    // so the camera turns the way the fingers move, matching the touch-screen drag.
+    const wk = WHEEL_LOOK_K * this.mouseSensitivity * (this.reverseSwipe ? -1 : 1);
+    yaw += this.wheelDX * wk;
+    pitch += this.wheelDY * wk * 0.7 * inv;
+    this.wheelDX = this.wheelDY = 0;
+    if (this.enabled) {
+      // Keyboard camera: eases in so a tap nudges and a hold turns.
+      const ly = this.axis('lookRight', 'lookLeft');
+      const lp = this.axis('lookUp', 'lookDown');
+      if (ly !== 0 || lp !== 0) {
+        this.keyLookT += dt;
+        const ramp = Math.min(1, 0.35 + this.keyLookT * 3);
+        yaw -= ly * KEY_LOOK_YAW * ramp * dt;
+        pitch += lp * KEY_LOOK_PITCH * ramp * dt;
+      } else this.keyLookT = 0;
+      if (this.touch) {
+        const t = this.touch.takeLook();
+        yaw += t.yaw;
+        pitch += t.pitch * inv;
+      }
+    } else if (this.touch) this.touch.takeLook();
 
     const pad = this.findPad();
     this.gamepadConnected = pad !== null;
@@ -233,7 +298,7 @@ export class InputManager {
         [GAMEPAD.shoot, BTN.SHOOT],
         [GAMEPAD.pass, BTN.PASS],
         // Simple lobs with a held RB, so LB is just stance / close control there.
-        [GAMEPAD.lobOrStance, this.scheme === 'simple' ? BTN.STANCE : BTN.LOB | BTN.STANCE],
+        [GAMEPAD.lobOrStance, isContextScheme(this.scheme) ? BTN.STANCE : BTN.LOB | BTN.STANCE],
         [GAMEPAD.stance, BTN.STANCE],
         [GAMEPAD.sprint, BTN.SPRINT],
         [GAMEPAD.jump, BTN.JUMP],
@@ -262,7 +327,7 @@ export class InputManager {
     for (const code of this.held) {
       for (const a of this.codeToActions.get(code) ?? []) bits |= ACTIONS[a].bit;
     }
-    return bits | this.padHeldBits;
+    return bits | this.padHeldBits | (this.touch?.heldBits() ?? 0);
   }
 
   private axis(pos: ActionName, neg: ActionName): number {
@@ -291,6 +356,7 @@ export class InputManager {
       inp.moveX = inp.moveZ = 0;
       inp.buttons = 0;
       this.latched = 0;
+      this.touch?.takeLatched();
       this.simple.reset();
       this.curve.reset();
       this.prevRaw = 0;
@@ -301,6 +367,11 @@ export class InputManager {
     if (this.padMoveX !== 0 || this.padMoveY !== 0) {
       f = -this.padMoveY;
       r = this.padMoveX;
+    }
+    const tm = this.touch?.move();
+    if (tm && (tm.f !== 0 || tm.r !== 0)) {
+      f = tm.f;
+      r = tm.r;
     }
     const m = Math.hypot(f, r);
     if (m > 1) {
@@ -320,10 +391,11 @@ export class InputManager {
     inp.aimDX = aimD.x;
     inp.aimDY = aimD.y;
     inp.aimDZ = aimD.z;
+    if (this.touch) this.latched |= this.touch.takeLatched();
     const held = this.heldBits() | this.latched;
     const raw = this.curve.map(held, this.prevRaw);
     this.prevRaw = held;
-    inp.buttons = this.scheme === 'simple' && ctx ? this.simple.map(raw, ctx) : raw;
+    inp.buttons = isContextScheme(this.scheme) && ctx ? this.simple.map(raw, ctx) : raw;
     if (this.shiftLock) inp.buttons |= BTN.LOCK;
     this.latched = 0;
   }
@@ -341,5 +413,6 @@ export class InputManager {
     document.removeEventListener('mousedown', this.onMouseDown);
     document.removeEventListener('mouseup', this.onMouseUp);
     document.removeEventListener('mousemove', this.onMouseMove);
+    window.removeEventListener('wheel', this.onWheel);
   }
 }

@@ -118,10 +118,11 @@ export class Hud {
       'div',
       {},
       h('b', {}, 'FREE PLAY'),
-      h('span', {}, 'B  ball to feet'),
-      h('span', {}, 'N  cross to volley'),
-      h('span', {}, 'H  controls'),
-      h('span', {}, 'Esc  menu'),
+      h('span', { class: 'kb' }, 'B  ball to feet'),
+      h('span', { class: 'kb' }, 'N  cross to volley'),
+      h('span', { class: 'kb' }, 'H  controls'),
+      h('span', { class: 'kb' }, 'Esc  menu'),
+      h('span', { class: 'tc' }, 'BALL / CROSS buttons, top left'),
     );
     this.drillShot = h('span', {});
     this.drillTally = h('span', { class: 'tally' });
@@ -131,8 +132,8 @@ export class Hud {
       h('b', {}, 'KEEPER PRACTICE'),
       this.drillShot,
       this.drillTally,
-      h('span', {}, 'H  controls'),
-      h('span', {}, 'Esc  menu'),
+      h('span', { class: 'kb' }, 'H  controls'),
+      h('span', { class: 'kb' }, 'Esc  menu'),
     );
     this.practice = h('div', { class: 'practice' }, this.practiceFree, this.practiceDrill);
     this.help = h('div', { class: 'help-overlay' });
@@ -172,7 +173,21 @@ export class Hud {
     this.hintKey = '';
     const k = (a: ActionName): string => b[a].map(codeLabel).join(' / ') || 'unbound';
     const rows: [string, string][] =
-      scheme === 'simple'
+      scheme === 'touchpad'
+        ? [
+            ['Move', `${k('forward')} ${k('left')} ${k('back')} ${k('right')}`],
+            ['Camera', `${k('lookLeft')} ${k('lookRight')} ${k('lookUp')} ${k('lookDown')} · trackpad · two-finger swipe`],
+            ['Shoot / tackle (hold to charge)', k('shoot')],
+            ['Pass (hold with the ball = lob)', k('pass')],
+            ['Curve: press Pass while charging', k('pass')],
+            ['Sprint', k('sprint')],
+            ['Jump / flick · in the air: jump kick', k('jump')],
+            ['Slide / keeper dive · with ball: rainbow', k('slide')],
+            ['Surge · with the ball: push it ahead', k('push')],
+            ['Stance · with the ball: close control', k('stance')],
+            ['Ball camera', k('ballCam')],
+          ]
+        : scheme === 'simple'
         ? [
             ['Move', `${k('forward')} ${k('left')} ${k('back')} ${k('right')}`],
             ['Shoot / tackle (hold to charge)', k('shoot')],
@@ -201,7 +216,7 @@ export class Hud {
             ['Ball camera', k('ballCam')],
           ];
     this.help.replaceChildren(
-      h('h3', {}, scheme === 'simple' ? 'Controls (Simple)' : 'Controls (Advanced)'),
+      h('h3', {}, scheme === 'touchpad' ? 'Controls (Touch & touchpad)' : scheme === 'simple' ? 'Controls (Simple)' : 'Controls (Advanced)'),
       ...rows.map(([a, c]) => h('div', { class: 'row' }, h('span', {}, a), h('kbd', {}, c))),
       h('p', {}, 'Press H to hide · switch style in Settings → Controls'),
     );
@@ -209,6 +224,11 @@ export class Hud {
 
   setVisible(on: boolean): void {
     show(this.root, on);
+  }
+
+  /** On-screen touch controls are showing: move the card out of the joystick's way. */
+  setTouchMode(on: boolean): void {
+    this.root.classList.toggle('touch', on);
   }
 
   banner(big: string, sub = '', cls = 'info', ms = 1600): void {
@@ -247,7 +267,7 @@ export class Hud {
     if (full === this.hintKey) return;
     this.hintKey = full;
     const k = (a: ActionName): string => this.key(a);
-    const simple = this.scheme === 'simple';
+    const simple = this.scheme !== 'advanced';
     const padSimple: Record<string, string> = {
       ball: 'RT shoot (+RB: curve) · RB pass · X surge · LB close control · A flick · B rainbow',
       hold: 'RT punt · RB throw',

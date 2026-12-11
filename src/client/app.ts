@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { aimTarget, attackSign, DT, findPassTarget, makeInput, MOVE, surgeLevel, type SimEvent, type World } from '../sim';
 import { AudioEngine } from './audio/audio';
-import { BRAND } from './branding';
+import { BRAND, STORAGE_PREFIX } from './branding';
 import { GameSession, SNAP_STRIDE, type PlaySession, type SessionOptions } from './game/session';
 import type { NetClient, NetEvents } from './net/netClient';
 import { AccountApi } from './net/account';
@@ -21,7 +21,22 @@ import { Effects } from './render/effects';
 import { PlayerView } from './render/playerView';
 import { Renderer } from './render/renderer';
 import { Stadium } from './render/stadium';
-import { saveSettings, type Settings } from './settings';
+import { activeControls, deviceHasTouch, effectiveControlStyle, saveSettings, type Settings } from './settings';
+import { TouchControls } from './input/touch';
+import {
+  LADDER_DURATION,
+  LADDER_OVERTIME_LIMIT,
+  LadderStore,
+  ladderRank,
+  ladderSkill,
+  opponentLabel,
+  recordResult,
+  startMatch as startLadderMatch,
+  freshLadder,
+  type LadderOutcome,
+  type LadderResult,
+  type LadderState,
+} from './game/ladder';
 import { Hud, type ScreenPoint } from './ui/hud';
 import { Menu, type MatchSetup } from './ui/menu';
 import { Toasts } from './ui/toasts';
@@ -90,6 +105,17 @@ export class App {
   private kickoffNote = '';
   /** Debug: keep rendering/animating but stop advancing the sim (pose inspection). */
   debugFreeze = false;
+  /** On-screen touch controls (touch & touchpad style). */
+  private readonly touch: TouchControls;
+  /** Control style in effect ('auto' resolved by the device). */
+  private controlStyle: 'touch' | 'legacy' = 'legacy';
+  /** The last input was a finger: show the touch controls (touch style only). */
+  private touchActive = false;
+  /** Pointer lock was released on purpose for a touch, so its loss must not pause. */
+  private lockReleasedForTouch = false;
+  /** Bot Ladder progress (saved in this browser). */
+  private readonly ladderStore = new LadderStore(`${STORAGE_PREFIX}.ladder.v1`, safeStorage());
+  ladder: LadderState;
   /** Test hook: overrides the human's input when set (used by automated browser tests). */
   testInput: ((inp: import('../sim').PlayerInput, w: World) => void) | null = null;
 
@@ -98,12 +124,19 @@ export class App {
     uiRoot: HTMLElement,
     private settings: Settings,
   ) {
+    this.ladder = this.ladderStore.load();
     this.renderer = new Renderer(canvas);
     this.renderer.applySettings(settings);
     this.camRig = new CameraRig(this.renderer.camera);
     this.input = new InputManager(canvas, settings.bindings);
     this.hud = new Hud(uiRoot, settings.bindings);
     this.hud.setVisible(false);
+    this.touch = new TouchControls(uiRoot, {
+      pause: () => this.input.trigger('pause'),
+      ballCam: () => this.input.trigger('ballCam'),
+      practiceBall: () => this.input.trigger('practiceBall'),
+      practiceCross: () => this.input.trigger('practiceCross'),
+    });
     this.menu = new Menu(
       uiRoot,
       settings,
@@ -139,6 +172,14 @@ export class App {
           check: () => checkServer(resolveServerUrl(this.settings.serverUrl)),
           toLobby: () => this.showRoomLobby(),
         },
+        ladder: {
+          state: () => this.ladder,
+          play: (n) => this.startLadder(n),
+          reset: () => {
+            this.ladder = freshLadder();
+            this.ladderStore.save(this.ladder);
+          },
+        },
         startMatch: (s) => this.startMatch(s),
         startFreeplay: (k) => this.startFreeplay(k),
         startKeeperPractice: () => this.startKeeperPractice(),
@@ -163,6 +204,11 @@ export class App {
     uiRoot.append(this.clickToPlay);
     this.clickToPlay.style.display = 'none';
     this.toasts = new Toasts(uiRoot);
+    // A ladder match left unfinished when the page closed counts as a forfeit.
+    if (this.ladder.pending) {
+      const r = this.settleLadder('forfeit', 0, 0);
+      if (r) setTimeout(() => this.toasts.show(`Your unfinished Bot Ladder match counted as a loss (${signed(r.delta)} RP)`), 1200);
+    }
     if (import.meta.env.DEV) {
       // Movement debug overlay with live tuning: F8, or start with ?debug=move. The DEV branch
       // (and so the module) is compiled out of production builds.
@@ -174,6 +220,11 @@ export class App {
 
     this.renderer.scene.add(this.ballView.group, this.effects.points);
     this.applySettings(settings, false);
+    if (this.settings.controlStyle === 'auto' && this.controlStyle === 'touch' && !this.settings.touchNotice) {
+      this.settings.touchNotice = true;
+      saveSettings(this.settings);
+      setTimeout(() => this.toasts.show('Touch & touchpad controls are on for this device · Settings → Controls → Legacy to switch back'), 2200);
+    }
 
     window.addEventListener('resize', () => {
       this.renderer.resize();
@@ -181,7 +232,45 @@ export class App {
     });
     this.effects.setViewportHeight(this.renderer.size.height);
     document.addEventListener('pointerlockchange', () => {
+      if (this.lockReleasedForTouch && !this.input.pointerLocked) {
+        this.lockReleasedForTouch = false;
+        return;
+      }
       if (!this.input.pointerLocked && this.state === 'playing' && this.input.enabled) this.pause();
+    });
+    // Touch & touchpad style: fingers bring up the touch controls, a key press or the
+    // trackpad hides them again.
+    window.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (this.controlStyle !== 'touch') return;
+        if (e.pointerType === 'touch' || e.pointerType === 'pen') {
+          this.touchActive = true;
+          if (this.input.pointerLocked) {
+            this.lockReleasedForTouch = true;
+            this.input.exitPointerLock();
+          }
+        } else if (e.pointerType === 'mouse') {
+          this.touchActive = false;
+          // The trackpad steers the camera once the game has the pointer.
+          if (e.target === canvas && this.state === 'playing' && !this.input.pointerLocked && !this.testInput) this.input.requestPointerLock();
+        }
+      },
+      true,
+    );
+    window.addEventListener('pointermove', (e) => {
+      if (this.touchActive && e.pointerType === 'mouse' && Math.abs(e.movementX) + Math.abs(e.movementY) > 4) this.touchActive = false;
+    });
+    window.addEventListener(
+      'keydown',
+      (e) => {
+        if (this.touchActive && this.state === 'playing' && !e.repeat && !['Escape', 'ShiftLeft', 'ShiftRight', 'MetaLeft', 'MetaRight', 'AltLeft', 'AltRight', 'ControlLeft', 'ControlRight'].includes(e.code)) this.touchActive = false;
+      },
+      true,
+    );
+    // Safari pinch gestures would zoom the page instead of playing.
+    document.addEventListener('gesturestart', (e) => {
+      if (this.controlStyle === 'touch') e.preventDefault();
     });
     // Embedded without pointer lock: clicking outside the game frame releases the mouse.
     window.addEventListener('blur', () => {
@@ -255,6 +344,8 @@ export class App {
   }
 
   private beginPlay(opts: SessionOptions): void {
+    this.menu.setLadderMode(!!opts.ladder);
+    this.menu.setLadderResult(null);
     this.audio.unlock();
     this.audio.startCrowd();
     this.lastOpts = opts;
@@ -268,12 +359,74 @@ export class App {
     this.menu.show('none');
     this.hud.setVisible(true);
     this.input.enabled = true;
-    this.input.requestPointerLock();
+    this.lockForPlay();
     if (opts.keeperDrill) this.hud.banner('KEEPER PRACTICE', 'Shuffle with A/D · dive with a direction · H controls', 'info', 2600);
     else if (opts.mode === 'freeplay') this.hud.banner('FREE PLAY', 'B ball · N cross · H controls', 'info', 2200);
     // Shown under the first countdown instead of a separate KICK OFF banner, which used to
     // push the countdown back so that GO! appeared after play had already started.
-    this.kickoffNote = opts.mode === 'match' ? `${BRAND.teams[0].name} vs ${BRAND.teams[1].name}` : '';
+    this.kickoffNote = opts.ladder
+      ? `Bot Ladder · ${ladderRank(this.ladder.points).label} · vs ${opponentLabel(this.ladder.points)}`
+      : opts.mode === 'match'
+      ? `${BRAND.teams[0].name} vs ${BRAND.teams[1].name}`
+      : '';
+  }
+
+  /** Capture the mouse for the camera, unless the player is on the touch controls. */
+  private lockForPlay(): void {
+    if (this.controlStyle === 'touch' && this.touchActive) return;
+    this.input.requestPointerLock();
+  }
+
+  /** Bot Ladder match: bots at the strength of the current ladder division. */
+  startLadder(teamSize: number): void {
+    this.settleLadderIfPending();
+    this.ladder = startLadderMatch(this.ladder, teamSize, Date.now());
+    this.ladderStore.save(this.ladder);
+    const skill = ladderSkill(this.ladder.points);
+    const difficulty = skill < 1 / 3 ? 'rookie' : skill < 2 / 3 ? 'pro' : 'elite';
+    this.beginPlay({
+      mode: 'match',
+      teamSize,
+      difficulty,
+      duration: LADDER_DURATION,
+      freeplayKeeper: false,
+      playerName: this.settings.playerName,
+      ladder: { skill, overtimeLimit: LADDER_OVERTIME_LIMIT },
+    });
+  }
+
+  /** Record the pending ladder match (if any) and save. */
+  private settleLadder(outcome: LadderOutcome, goalsFor: number, goalsAgainst: number): LadderResult | null {
+    if (!this.ladder.pending) return null;
+    const teamSize = this.ladder.pending.teamSize;
+    const { state, result } = recordResult(this.ladder, outcome, goalsFor, goalsAgainst, teamSize, Date.now());
+    this.ladder = state;
+    this.ladderStore.save(state);
+    return result;
+  }
+
+  /**
+   * Leaving a ladder match: a match that already reached full time counts as played, anything
+   * else is a forfeit.
+   */
+  private settleLadderIfPending(): LadderResult | null {
+    if (!this.ladder.pending) return null;
+    const s = this.session;
+    if (s instanceof GameSession && s.opts.ladder && s.world.match.phase === 'ended') {
+      const r = this.ladderOutcome(s.world, s.humanId);
+      return this.settleLadder(r.outcome, r.gf, r.ga);
+    }
+    const r = this.settleLadder('forfeit', 0, 0);
+    if (r) this.toasts.show(`Forfeit: ${signed(r.delta)} RP · ${r.after.label}`);
+    return r;
+  }
+
+  private ladderOutcome(w: World, humanId: number): { outcome: LadderOutcome; gf: number; ga: number } {
+    const team = w.players[humanId]?.team ?? 0;
+    const gf = w.match.score[team] ?? 0;
+    const ga = w.match.score[1 - team] ?? 0;
+    const winner = w.match.winner;
+    return { outcome: winner === -1 ? 'draw' : winner === team ? 'win' : 'loss', gf, ga };
   }
 
   startMatch(s: MatchSetup): void {
@@ -289,6 +442,10 @@ export class App {
   }
 
   restart(): void {
+    if (this.lastOpts?.ladder) {
+      this.startLadder(this.ladder.pending?.teamSize ?? this.ladder.teamSize);
+      return;
+    }
     if (this.lastOpts && !this.session?.online) this.beginPlay({ ...this.lastOpts, seed: undefined, playerName: this.settings.playerName });
   }
 
@@ -441,7 +598,7 @@ export class App {
     this.menu.show('none');
     this.hud.setVisible(true);
     this.input.enabled = true;
-    this.input.requestPointerLock();
+    this.lockForPlay();
     this.kickoffNote = `${BRAND.teams[0].name} vs ${BRAND.teams[1].name}`;
   }
 
@@ -472,10 +629,12 @@ export class App {
     this.state = 'playing';
     this.menu.show('none');
     this.input.enabled = true;
-    this.input.requestPointerLock();
+    this.lockForPlay();
   }
 
   toMenu(): void {
+    this.settleLadderIfPending();
+    this.menu.setLadderMode(false);
     this.input.exitPointerLock();
     if (this.net || this.pendingNet) {
       void this.leaveOnline('main');
@@ -490,6 +649,14 @@ export class App {
     this.input.enabled = false;
     this.input.exitPointerLock();
     this.hud.setVisible(false);
+    const s = this.session;
+    if (s instanceof GameSession && s.opts.ladder && this.ladder.pending) {
+      const o = this.ladderOutcome(s.world, s.humanId);
+      const r = this.settleLadder(o.outcome, o.gf, o.ga);
+      this.menu.setLadderResult(r);
+      this.menu.setLadderMode(false);
+      if (r?.promoted) this.audio.ui('click');
+    }
     this.menu.showResults(this.session.world, this.session.humanId);
   }
 
@@ -498,16 +665,24 @@ export class App {
     this.settings = s;
     if (persist) saveSettings(s);
     this.renderer.applySettings(s);
-    this.input.setBindings(s.bindings);
-    this.input.scheme = s.controlScheme;
+    const style = effectiveControlStyle(s);
+    if (style !== this.controlStyle) this.touchActive = style === 'touch' && primaryTouch();
+    this.controlStyle = style;
+    const controls = activeControls(s, style);
+    this.input.setBindings(controls.bindings);
+    this.input.scheme = controls.scheme;
+    this.input.touch = style === 'touch' ? this.touch : null;
+    this.touch.lookSpeed = s.touchLookSpeed;
+    this.touch.setScale(s.touchButtonScale);
     this.input.mouseSensitivity = s.mouseSensitivity;
     this.input.shiftLock = s.shiftLock;
     this.input.padSensitivity = s.gamepadSensitivity;
     this.input.invertY = s.invertY;
+    this.input.reverseSwipe = s.reverseSwipe;
     this.camRig.distance = s.cameraDistance;
     this.camRig.baseFov = s.fov;
     this.audio.setVolumes(s.masterVolume, s.sfxVolume, s.crowdVolume);
-    this.hud.setControls(s.bindings, s.controlScheme);
+    this.hud.setControls(controls.bindings, controls.scheme);
     this.menu.updateSettings(s);
     if (qualityChanged && this.session) {
       // Shadows / crowd density are baked into the stadium build.
@@ -686,7 +861,8 @@ export class App {
     this.audio.updateCrowd(this.excitement, dtReal, this.state !== 'menu');
 
     // HUD.
-    const showClickToPlay = this.state === 'playing' && !this.input.mouseActive && !this.testInput;
+    const showClickToPlay = this.state === 'playing' && !this.input.mouseActive && !this.testInput && this.controlStyle !== 'touch';
+    this.updateTouch(w, s.humanId);
     if ((this.clickToPlay.style.display !== 'none') !== showClickToPlay) this.clickToPlay.style.display = showClickToPlay ? 'flex' : 'none';
     if (this.state === 'playing' || this.state === 'paused') {
       const { width, height } = this.renderer.size;
@@ -713,6 +889,26 @@ export class App {
     this.moveDebug?.update(s.humanId >= 0 ? w.players[s.humanId] : undefined, s.online, dtReal);
 
     this.renderer.render();
+  }
+
+  /** Show/hide the touch controls and keep their labels in step with the play. */
+  private updateTouch(w: World, humanId: number): void {
+    const me = humanId >= 0 ? w.players[humanId] : undefined;
+    const on = this.controlStyle === 'touch' && this.touchActive && this.state === 'playing' && !!me;
+    this.touch.setVisible(on);
+    this.hud.setTouchMode(on);
+    if (!on || !me) return;
+    const sess = this.session;
+    this.touch.setPractice(sess instanceof GameSession && sess.opts.mode === 'freeplay' && !sess.drill);
+    const b = w.ball;
+    const hasBall = b.owner === me.id;
+    this.touch.update({
+      hasBall,
+      holding: hasBall && b.held,
+      isGK: me.isGK,
+      opponentHasBall: b.owner >= 0 && w.players[b.owner]!.team !== me.team,
+      charging: me.chargeKind === 'shoot',
+    });
   }
 
   /**
@@ -902,4 +1098,27 @@ export class App {
       }
     }
   }
+}
+
+/** localStorage, or null where it is blocked (private mode, sandboxed frames). */
+function safeStorage(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** The main pointer is a finger (a tablet, or a Surface without its keyboard). */
+function primaryTouch(): boolean {
+  try {
+    return typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches && deviceHasTouch();
+  } catch {
+    return false;
+  }
+}
+
+/** RP change with a typographic minus, matching the ladder screens. */
+function signed(n: number): string {
+  return n > 0 ? `+${n}` : n < 0 ? `\u2212${-n}` : '0';
 }

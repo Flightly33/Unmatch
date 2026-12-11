@@ -2,9 +2,16 @@
 // values fall back to defaults so a stale or hand-edited save can never break the game.
 
 import { STORAGE_PREFIX } from './branding';
-import { ACTION_ORDER, DEFAULT_BINDINGS, RESERVED_CODES, type Bindings, type ControlScheme } from './input/bindings';
+import { ACTION_ORDER, DEFAULT_BINDINGS, DEFAULT_TOUCHPAD_BINDINGS, RESERVED_CODES, type Bindings, type ControlScheme } from './input/bindings';
 
 export type QualityPreset = 'low' | 'medium' | 'high';
+
+/**
+ * Control style. 'touch': on-screen touch controls plus the touchpad key layout (made for a
+ * Surface-style touch laptop or a tablet). 'legacy': mouse buttons and the Simple/Advanced
+ * keyboard schemes. 'auto' picks touch on devices with a touch screen, legacy otherwise.
+ */
+export type ControlStyle = 'auto' | 'touch' | 'legacy';
 
 export interface Settings {
   version: 1;
@@ -29,8 +36,21 @@ export interface Settings {
   sfxVolume: number;
   crowdVolume: number;
   // Controls
-  controlScheme: ControlScheme;
+  controlStyle: ControlStyle;
+  /** Legacy style: Simple or Advanced keyboard scheme. */
+  controlScheme: Exclude<ControlScheme, 'touchpad'>;
+  /** Legacy style key bindings. */
   bindings: Bindings;
+  /** Touch & touchpad style key bindings (the touchpad layout). */
+  touchBindings: Bindings;
+  /** Camera turn speed for touch drags. */
+  touchLookSpeed: number;
+  /** Size of the on-screen touch buttons. */
+  touchButtonScale: number;
+  /** The one-time "touch controls are on" notice has been shown. */
+  touchNotice: boolean;
+  /** Two-finger swipe turns the camera the other way (for touchpads set to reverse scrolling). */
+  reverseSwipe: boolean;
   // Profile
   playerName: string;
   /** Multiplayer server address chosen in Play Online → Server ('' = automatic). */
@@ -55,8 +75,14 @@ export const DEFAULT_SETTINGS: Settings = {
   masterVolume: 0.8,
   sfxVolume: 0.9,
   crowdVolume: 0.6,
+  controlStyle: 'auto',
   controlScheme: 'simple',
   bindings: structuredClone(DEFAULT_BINDINGS),
+  touchBindings: structuredClone(DEFAULT_TOUCHPAD_BINDINGS),
+  touchLookSpeed: 1,
+  touchButtonScale: 1,
+  touchNotice: false,
+  reverseSwipe: false,
   playerName: 'You',
   serverUrl: '',
 };
@@ -67,12 +93,9 @@ const num = (v: unknown, def: number, lo: number, hi: number): number =>
   typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : def;
 const bool = (v: unknown, def: boolean): boolean => (typeof v === 'boolean' ? v : def);
 
-export function sanitizeSettings(raw: unknown): Settings {
-  const d = DEFAULT_SETTINGS;
-  const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof Settings, unknown>>;
-  const quality = r.quality === 'low' || r.quality === 'medium' || r.quality === 'high' ? r.quality : d.quality;
-  const bindings = structuredClone(DEFAULT_BINDINGS);
-  const rb = r.bindings && typeof r.bindings === 'object' ? (r.bindings as Record<string, unknown>) : {};
+function sanitizeBindings(raw: unknown, defaults: Bindings): Bindings {
+  const bindings = structuredClone(defaults);
+  const rb = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   for (const a of ACTION_ORDER) {
     const codes = rb[a];
     if (Array.isArray(codes)) {
@@ -80,6 +103,15 @@ export function sanitizeSettings(raw: unknown): Settings {
       bindings[a] = ok.slice(0, 2);
     }
   }
+  return bindings;
+}
+
+export function sanitizeSettings(raw: unknown): Settings {
+  const d = DEFAULT_SETTINGS;
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof Settings, unknown>>;
+  const quality = r.quality === 'low' || r.quality === 'medium' || r.quality === 'high' ? r.quality : d.quality;
+  const bindings = sanitizeBindings(r.bindings, DEFAULT_BINDINGS);
+  const touchBindings = sanitizeBindings(r.touchBindings, DEFAULT_TOUCHPAD_BINDINGS);
   const name = typeof r.playerName === 'string' ? r.playerName.replace(/[^\p{L}\p{N} _.-]/gu, '').trim().slice(0, 14) : '';
   return {
     version: 1,
@@ -99,8 +131,14 @@ export function sanitizeSettings(raw: unknown): Settings {
     masterVolume: num(r.masterVolume, d.masterVolume, 0, 1),
     sfxVolume: num(r.sfxVolume, d.sfxVolume, 0, 1),
     crowdVolume: num(r.crowdVolume, d.crowdVolume, 0, 1),
+    controlStyle: r.controlStyle === 'touch' || r.controlStyle === 'legacy' ? r.controlStyle : 'auto',
     controlScheme: r.controlScheme === 'advanced' ? 'advanced' : 'simple',
     bindings,
+    touchBindings,
+    touchLookSpeed: num(r.touchLookSpeed, d.touchLookSpeed, 0.3, 3),
+    touchButtonScale: num(r.touchButtonScale, d.touchButtonScale, 0.75, 1.4),
+    touchNotice: bool(r.touchNotice, d.touchNotice),
+    reverseSwipe: bool(r.reverseSwipe, d.reverseSwipe),
     playerName: name || d.playerName,
     serverUrl: typeof r.serverUrl === 'string' && /^(https?|wss?):\/\/[^\s]{1,200}$/i.test(r.serverUrl.trim()) ? r.serverUrl.trim() : '',
   };
@@ -121,6 +159,27 @@ export function saveSettings(s: Settings): void {
   } catch {
     // Private mode / quota: settings just won't persist.
   }
+}
+
+/** Has a touch screen (a Surface, tablet or phone), whether or not a keyboard is attached. */
+export function deviceHasTouch(): boolean {
+  try {
+    if ((navigator.maxTouchPoints ?? 0) > 0) return true;
+    return typeof matchMedia === 'function' && matchMedia('(any-pointer: coarse)').matches;
+  } catch {
+    return false;
+  }
+}
+
+/** The style in effect: 'auto' resolves by the device. */
+export function effectiveControlStyle(s: Pick<Settings, 'controlStyle'>, hasTouch: boolean = deviceHasTouch()): 'touch' | 'legacy' {
+  if (s.controlStyle === 'auto') return hasTouch ? 'touch' : 'legacy';
+  return s.controlStyle;
+}
+
+/** Keyboard scheme and bindings for the style in effect. */
+export function activeControls(s: Settings, style: 'touch' | 'legacy'): { scheme: ControlScheme; bindings: Bindings } {
+  return style === 'touch' ? { scheme: 'touchpad', bindings: s.touchBindings } : { scheme: s.controlScheme, bindings: s.bindings };
 }
 
 /** Pick a sensible first-run preset from the device. */

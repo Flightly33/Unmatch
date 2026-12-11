@@ -6,21 +6,40 @@ import { BRAND } from '../branding';
 import {
   ACTION_ORDER,
   DEFAULT_BINDINGS,
+  DEFAULT_TOUCHPAD_BINDINGS,
   GAMEPAD_GUIDE,
   GAMEPAD_GUIDE_SIMPLE,
   RESERVED_CODES,
   actionInfo,
   codeLabel,
+  isContextScheme,
   schemeActions,
   type ActionName,
-  type ControlScheme,
+  type Bindings,
 } from '../input/bindings';
 import type { InputManager } from '../input/input';
 import type { ServerStatus } from '../net/serverUrl';
 import type { AccountApi } from '../net/account';
 import { LEAVE_PENALTY, PLACEMENT_GAMES, RANKED_TEAM_SIZES, TIERS, rankFor, passwordProblem, usernameProblem, type RankProfile, type RankResult } from '../../net/ranks';
 import { DURATIONS, QUICK_TEAM_SIZES, TEAM_SIZES, type LobbyState, type RoomSettings } from '../../net/protocol';
-import type { QualityPreset, Settings } from '../settings';
+import { activeControls, deviceHasTouch, effectiveControlStyle, type ControlStyle, type QualityPreset, type Settings } from '../settings';
+import {
+  DRAW_POINTS,
+  FORFEIT_EXTRA,
+  LADDER_DURATION,
+  LADDER_OVERTIME_LIMIT,
+  LADDER_TEAM_SIZES,
+  LOSS_BY_TIER,
+  MARGIN_BONUS,
+  MARGIN_BONUS_MAX,
+  STREAK_BONUS,
+  WIN_BASE,
+  ladderDelta,
+  ladderRank,
+  opponentLabel,
+  type LadderResult,
+  type LadderState,
+} from '../game/ladder';
 import { h, show } from './dom';
 
 export interface MatchSetup {
@@ -51,8 +70,15 @@ export interface OnlineCallbacks {
   toLobby(): void;
 }
 
+export interface LadderCallbacks {
+  state(): LadderState;
+  play(teamSize: number): void;
+  reset(): void;
+}
+
 export interface MenuCallbacks {
   online: OnlineCallbacks;
+  ladder: LadderCallbacks;
   startMatch(setup: MatchSetup): void;
   startFreeplay(keeper: boolean): void;
   startKeeperPractice(): void;
@@ -63,9 +89,22 @@ export interface MenuCallbacks {
   ui(kind: 'hover' | 'click' | 'back'): void;
 }
 
-type Screen = 'main' | 'bot' | 'freeplay' | 'controls' | 'settings' | 'pause' | 'results' | 'online' | 'ranked' | 'leaderboard' | 'connecting' | 'lobby' | 'none';
+type Screen = 'main' | 'bot' | 'ladder' | 'freeplay' | 'controls' | 'settings' | 'pause' | 'results' | 'online' | 'ranked' | 'leaderboard' | 'connecting' | 'lobby' | 'none';
 
 const DIFF_LABEL: Record<Difficulty, string> = { rookie: 'Rookie', pro: 'Pro', elite: 'Elite' };
+
+/** Touch-screen guide rows: [on-screen control, action, help]. */
+const TOUCH_GUIDE: [string, string, string][] = [
+  ['Left side', 'Move', 'Touch anywhere on the left half and drag. Push to the edge to sprint'],
+  ['Right side', 'Camera / aim', 'Drag anywhere on the right half'],
+  ['SHOOT', 'Shoot / tackle', 'Hold to charge, release to shoot; drag the button to aim as you charge. Without the ball: volley, header or tackle'],
+  ['PASS', 'Pass / lob', 'Tap to pass, hold with the ball to lob. While a shot is charging it curls it (CURVE)'],
+  ['JUMP', 'Jump / flick', 'Headers; with the ball, flick it up over a defender'],
+  ['SLIDE', 'Slide / rainbow / dive', 'Slide tackle; rainbow with the ball; in goal, dive (the stick picks the side)'],
+  ['SURGE', 'Surge / push', 'Burst of speed; with the ball, knock it ahead and chase'],
+  ['STANCE', 'Stance / close control', 'Hold: defensive stance, or tight close control with the ball'],
+  ['II  CAM', 'Pause, ball camera', 'Top left. In Free Play, BALL and CROSS sit next to them'],
+];
 
 export class Menu {
   readonly root: HTMLElement;
@@ -93,6 +132,10 @@ export class Menu {
   private rankResult: RankResult | null = null;
   /** The results on screen came from a ranked room. */
   private resultsRanked = false;
+  /** In a Bot Ladder match: pause offers a forfeit instead of restart/quit. */
+  private ladderMode = false;
+  /** Ladder change from the match on the results screen (null: not a ladder match). */
+  private ladderResult: LadderResult | null = null;
 
   constructor(
     parent: HTMLElement,
@@ -173,6 +216,8 @@ export class Menu {
         return this.mainScreen();
       case 'bot':
         return this.botScreen();
+      case 'ladder':
+        return this.ladderScreen();
       case 'freeplay':
         return this.freeplayScreen();
       case 'controls':
@@ -209,7 +254,12 @@ export class Menu {
         this.btn('Quick Match', () => this.cb.startMatch({ teamSize: 3, difficulty: 'pro', duration: 300 }), 'primary', '3v3 vs bots · 5 min'),
         this.btn('Play Online', () => this.show('online'), '', 'Quick match or a private room with friends'),
         this.btn('Ranked', () => this.show('ranked'), '', 'Real players only · climb Bronze to Legend'),
-        this.btn('Bot Match', () => this.show('bot'), '', '1v1 to 5v5 · pick difficulty'),
+        h(
+          'div',
+          { class: 'pair' },
+          this.btn('Bot Match', () => this.show('bot'), '', '1v1 to 5v5 · pick difficulty'),
+          this.btn('Bot Ladder', () => this.show('ladder'), '', `${ladderRank(this.cb.ladder.state().points).label} · climb vs bots`),
+        ),
         h(
           'div',
           { class: 'pair' },
@@ -254,6 +304,81 @@ export class Menu {
     );
   }
 
+  private ladderCard(st: LadderState): HTMLElement {
+    const rk = ladderRank(st.points);
+    const color = rk.tier.color;
+    const best = ladderRank(st.best);
+    const bar = h('div', { class: 'rk-bar' }, h('div', { class: 'fill', style: `width:${Math.round(rk.progress * 100)}%;background:${color}` }));
+    const streak = st.streak >= 2 ? ` · ${st.streak} wins in a row` : st.streak <= -2 ? ` · ${-st.streak} losses in a row` : '';
+    return h(
+      'div',
+      { class: 'rank-card', style: `--rc:${color}` },
+      h('div', { class: 'emblem' }, rk.tier.name.slice(0, 1)),
+      h(
+        'div',
+        { class: 'info' },
+        h('div', { class: 'who' }, 'Bot Ladder'),
+        h('div', { class: 'rk-big' }, rk.label),
+        bar,
+        h('div', { class: 'note' }, rk.legend ? `${rk.rp} Legend points` : `${rk.rp} / 100 RP to ${ladderRank(st.points - rk.rp + 100).label}`),
+        h('div', { class: 'note' }, `${st.wins}W ${st.losses}L ${st.draws}D${streak} · best ${best.label}`),
+      ),
+    );
+  }
+
+  private ladderScreen(): HTMLElement {
+    const cb = this.cb.ladder;
+    const st = cb.state();
+    let size: number = (LADDER_TEAM_SIZES as readonly number[]).includes(st.teamSize) ? st.teamSize : 3;
+    const rk = ladderRank(st.points);
+    const loss = -ladderDelta(st, 'loss', 0, 1).delta;
+    const recent = h('div', { class: 'ladder-recent' });
+    for (const e of st.history.slice(0, 5)) {
+      const tag = { win: 'W', loss: 'L', draw: 'D', forfeit: 'F' }[e.outcome];
+      const score = e.outcome === 'forfeit' ? 'left early' : `${e.score[0]}–${e.score[1]}`;
+      recent.append(
+        h(
+          'div',
+          { class: `lr ${e.outcome}` },
+          h('b', {}, tag),
+          h('span', {}, `${score} · ${e.teamSize}v${e.teamSize}`),
+          h('span', { class: 'd' }, `${e.delta > 0 ? '+' : e.delta < 0 ? '−' : '±'}${Math.abs(e.delta)}`),
+        ),
+      );
+    }
+    let confirmReset = false;
+    const reset = this.btn('Reset ladder', () => {
+      if (!confirmReset) {
+        confirmReset = true;
+        reset.querySelector('.label')!.textContent = 'Tap again to reset to Bronze III';
+        return;
+      }
+      cb.reset();
+      this.show('ladder');
+    }, 'back small');
+    return h(
+      'div',
+      { class: 'panel ladder' },
+      h('h2', {}, 'Bot Ladder'),
+      this.ladderCard(st),
+      h(
+        'p',
+        { class: 'note' },
+        `Next match: ${opponentLabel(st.points)}${rk.legend ? ' at full strength' : ''}. Bots get smarter with every division you climb. Saved in this browser, separate from online ranked.`,
+      ),
+      h('label', {}, 'Team size (your teammates are bots too)'),
+      this.segmented<number>(LADDER_TEAM_SIZES.map((n) => [n, `${n}v${n}`] as [number, string]), size, (v) => (size = v)),
+      h(
+        'p',
+        { class: 'note' },
+        `${LADDER_DURATION / 60} min, golden goal for up to ${LADDER_OVERTIME_LIMIT / 60} min, then a draw. Win +${WIN_BASE} RP (+${MARGIN_BONUS} per extra goal of margin up to +${MARGIN_BONUS_MAX}, +${STREAK_BONUS} on a 3+ win streak) · draw +${DRAW_POINTS} · loss −${loss} at your tier · leaving early −${loss + FORFEIT_EXTRA}. A loss at 0 RP drops a division.`,
+      ),
+      st.history.length ? h('label', {}, 'Recent') : null,
+      st.history.length ? recent : null,
+      h('div', { class: 'row' }, reset, this.btn('Back', () => this.show('main'), 'back'), this.btn('Play Ladder Match', () => cb.play(size), 'primary')),
+    );
+  }
+
   private freeplayScreen(): HTMLElement {
     return h(
       'div',
@@ -267,32 +392,47 @@ export class Menu {
   }
 
   private controlsScreen(): HTMLElement {
-    const b = this.settings.bindings;
-    const scheme = this.settings.controlScheme;
+    const style = effectiveControlStyle(this.settings);
+    const { scheme, bindings: b } = activeControls(this.settings, style);
     const kb = h('div', { class: 'guide' });
+    const row = (act: string, help: string, keys: string): HTMLElement =>
+      h('div', { class: 'g-row' }, h('div', { class: 'g-act' }, act, help ? h('small', {}, help) : null), h('kbd', {}, keys));
+    const keyOf = (a: ActionName): string => b[a].map(codeLabel)[0] ?? '-';
     for (const a of schemeActions(scheme)) {
-      if (a === 'back' || a === 'left' || a === 'right') continue;
+      if (a === 'back' || a === 'left' || a === 'right' || a === 'lookRight' || a === 'lookUp' || a === 'lookDown') continue;
+      if (a === 'forward') {
+        kb.append(row('Move', 'Relative to the camera', [b.forward, b.left, b.back, b.right].map((c) => c.map(codeLabel)[0] ?? '-').join(' ')));
+        continue;
+      }
+      if (a === 'lookLeft') {
+        kb.append(row('Camera', 'Or a finger on the trackpad (click the game first), or a two-finger swipe', ['lookLeft', 'lookRight', 'lookUp', 'lookDown'].map((x) => keyOf(x as ActionName).replace(' Arrow', '')).join(' ')));
+        continue;
+      }
       const info = actionInfo(a, scheme);
-      const label = a === 'forward' ? 'Move' : info.label;
-      const keys = a === 'forward' ? [b.forward, b.left, b.back, b.right].map((c) => c.map(codeLabel)[0] ?? '-').join(' ') : b[a].map(codeLabel).join(' / ') || 'unbound';
-      kb.append(h('div', { class: 'g-row' }, h('div', { class: 'g-act' }, label, h('small', {}, a === 'forward' ? 'Relative to the camera' : info.help)), h('kbd', {}, keys)));
+      kb.append(row(info.label, info.help, b[a].map(codeLabel).join(' / ') || 'unbound'));
     }
-    kb.append(h('div', { class: 'g-row' }, h('div', { class: 'g-act' }, 'Camera / aim', h('small', {}, 'Mouse (click the game to capture the pointer)')), h('kbd', {}, 'Mouse')));
-    kb.append(h('div', { class: 'g-row' }, h('div', { class: 'g-act' }, 'Pause / menu'), h('kbd', {}, 'Esc')));
+    if (scheme !== 'touchpad') kb.append(row('Camera / aim', 'Mouse (click the game to capture the pointer)', 'Mouse'));
+    kb.append(row('Pause / menu', '', 'Esc'));
     const pad = h('div', { class: 'guide pad' });
-    for (const [k, v] of scheme === 'simple' ? GAMEPAD_GUIDE_SIMPLE : GAMEPAD_GUIDE) pad.append(h('div', { class: 'g-row' }, h('div', { class: 'g-act' }, v), h('kbd', {}, k)));
+    for (const [k, v] of isContextScheme(scheme) ? GAMEPAD_GUIDE_SIMPLE : GAMEPAD_GUIDE) pad.append(h('div', { class: 'g-row' }, h('div', { class: 'g-act' }, v), h('kbd', {}, k)));
+    const touch = h('div', { class: 'guide touch' });
+    for (const [k, act, help] of TOUCH_GUIDE) touch.append(row(act, help, k));
+    const diveKey = scheme === 'advanced' ? 'the dive key' : style === 'touch' ? 'the slide key, or DIVE on screen' : 'the slide key';
+    const kbTitle = scheme === 'touchpad' ? 'Keyboard & trackpad' : 'Keyboard & mouse';
     return h(
       'div',
       { class: 'panel wide' },
       h('h2', {}, 'Controls'),
-      h('div', { class: 'cols' }, h('div', {}, h('h3', {}, 'Keyboard & mouse'), kb), h('div', {}, h('h3', {}, 'Gamepad'), pad)),
+      style === 'touch'
+        ? h('div', { class: 'cols' }, h('div', {}, h('h3', {}, kbTitle), kb), h('div', {}, h('h3', {}, 'Touch screen'), touch, h('h3', {}, 'Gamepad'), pad))
+        : h('div', { class: 'cols' }, h('div', {}, h('h3', {}, kbTitle), kb), h('div', {}, h('h3', {}, 'Gamepad'), pad)),
       h('h3', {}, 'Goalkeeping'),
       h(
         'p',
         { class: 'note' },
-        `In goal, move left/right to shuffle along the line while facing the play. Dive (${scheme === 'simple' ? 'the slide key' : 'the dive key'}) with a direction: sideways is a full-stretch dive, forward is a smother at the attacker's feet, no direction is a jump catch on the spot. Dives aim a little toward the ball's line, so time it as the shot is struck. Try it in Keeper Practice.`,
+        `In goal, move left/right to shuffle along the line while facing the play. Dive (${diveKey}) with a direction: sideways is a full-stretch dive, forward is a smother at the attacker's feet, no direction is a jump catch on the spot. Dives aim a little toward the ball's line, so time it as the shot is struck. Try it in Keeper Practice.`,
       ),
-      h('p', { class: 'note' }, 'Tip: shots go where the crosshair points. Hold to add power; steer left/right as you release to curve. Rebind keys in Settings → Controls.'),
+      h('p', { class: 'note' }, `Tip: shots go where the crosshair points. Hold to add power; steer left/right as you release to curve. ${style === 'touch' ? 'Switch to the legacy controls' : 'Rebind keys or try the touch & touchpad controls'} in Settings → Controls.`),
       h('div', { class: 'row' }, this.btn('Back', () => this.show(this.returnTo), 'back')),
     );
   }
@@ -398,28 +538,68 @@ export class Menu {
           this.slider('Crowd', s.crowdVolume, 0, 1, 0.01, pct, (v) => ((s.crowdVolume = v), change())),
         ];
       case 'controls': {
+        const style = effectiveControlStyle(s);
+        const note =
+          s.controlStyle === 'auto'
+            ? `Auto picked ${style === 'touch' ? 'Touch & touchpad' : 'Legacy'} for this device (${deviceHasTouch() ? 'it has a touch screen' : 'no touch screen found'})`
+            : style === 'touch'
+            ? 'On-screen controls when you touch the screen, and keys a left hand reaches so a trackpad only aims'
+            : 'The classic controls: mouse buttons with the Simple or Advanced keys';
         const rows: HTMLElement[] = [
           h(
             'div',
             { class: 'set-row' },
-            h('span', { class: 'set-label' }, 'Control style', h('small', {}, s.controlScheme === 'simple' ? 'Fewer keys; context picks the move (C slides or dives, E surges or pushes the ball, Q stance or close control, hold Pass to lob)' : 'Every action on its own key')),
-            this.segmented<ControlScheme>([['simple', 'Simple'], ['advanced', 'Advanced']], s.controlScheme, (v) => {
-              s.controlScheme = v;
+            h('span', { class: 'set-label' }, 'Control style', h('small', {}, note)),
+            this.segmented<ControlStyle>([['auto', 'Auto'], ['touch', 'Touch & touchpad'], ['legacy', 'Legacy']], s.controlStyle, (v) => {
+              s.controlStyle = v;
               change();
               rerender();
             }),
           ),
         ];
-        for (const a of schemeActions(s.controlScheme)) {
-          const slots = h('div', { class: 'binds' });
-          for (let i = 0; i < 2; i++) {
-            const code = s.bindings[a][i];
-            const b = h('button', { class: 'bind' }, code ? codeLabel(code) : '—');
-            b.addEventListener('click', () => this.capture(a, i, b, s, change, rerender));
-            slots.append(b);
-          }
-          rows.push(h('div', { class: 'set-row' }, h('span', { class: 'set-label' }, actionInfo(a, s.controlScheme).label), slots));
+        if (style === 'touch') {
+          rows.push(
+            h(
+              'div',
+              { class: 'row start' },
+              this.btn('Revert to legacy controls', () => {
+                s.controlStyle = 'legacy';
+                change();
+                rerender();
+              }, 'back', 'Mouse buttons and the classic keys'),
+            ),
+            this.slider('Touch look speed', s.touchLookSpeed, 0.3, 3, 0.05, (v) => v.toFixed(2), (v) => ((s.touchLookSpeed = v), change())),
+            this.slider('Touch button size', s.touchButtonScale, 0.75, 1.4, 0.05, (v) => `${Math.round(v * 100)}%`, (v) => ((s.touchButtonScale = v), change())),
+            this.toggle('Reverse two-finger swipe', s.reverseSwipe, (v) => ((s.reverseSwipe = v), change()), 'A swipe turns the camera the way your fingers move. Flip it if it turns the wrong way'),
+            h('h3', {}, 'Keys (touchpad layout)'),
+          );
+          rows.push(...this.bindingRows(s.touchBindings, 'touchpad', change, rerender));
+          rows.push(
+            h(
+              'div',
+              { class: 'row' },
+              this.btn('Reset keys to defaults', () => {
+                s.touchBindings = structuredClone(DEFAULT_TOUCHPAD_BINDINGS);
+                change();
+                rerender();
+              }),
+            ),
+          );
+          return rows;
         }
+        rows.push(
+          h(
+            'div',
+            { class: 'set-row' },
+            h('span', { class: 'set-label' }, 'Keyboard scheme', h('small', {}, s.controlScheme === 'simple' ? 'Fewer keys; context picks the move (C slides or dives, E surges or pushes the ball, Q stance or close control, hold Pass to lob)' : 'Every action on its own key')),
+            this.segmented<'simple' | 'advanced'>([['simple', 'Simple'], ['advanced', 'Advanced']], s.controlScheme, (v) => {
+              s.controlScheme = v;
+              change();
+              rerender();
+            }),
+          ),
+        );
+        rows.push(...this.bindingRows(s.bindings, s.controlScheme, change, rerender));
         rows.push(
           h(
             'div',
@@ -436,7 +616,22 @@ export class Menu {
     }
   }
 
-  private capture(a: ActionName, slot: number, el: HTMLElement, s: Settings, change: () => void, rerender: () => void): void {
+  private bindingRows(binds: Bindings, scheme: 'simple' | 'advanced' | 'touchpad', change: () => void, rerender: () => void): HTMLElement[] {
+    const rows: HTMLElement[] = [];
+    for (const a of schemeActions(scheme)) {
+      const slots = h('div', { class: 'binds' });
+      for (let i = 0; i < 2; i++) {
+        const code = binds[a][i];
+        const b = h('button', { class: 'bind' }, code ? codeLabel(code) : '—');
+        b.addEventListener('click', () => this.capture(a, i, b, binds, change, rerender));
+        slots.append(b);
+      }
+      rows.push(h('div', { class: 'set-row' }, h('span', { class: 'set-label' }, actionInfo(a, scheme).label), slots));
+    }
+    return rows;
+  }
+
+  private capture(a: ActionName, slot: number, el: HTMLElement, binds: Bindings, change: () => void, rerender: () => void): void {
     el.textContent = 'Press a key…';
     el.classList.add('listening');
     // Let this click finish before listening, so it isn't captured as Mouse0.
@@ -447,7 +642,7 @@ export class Menu {
           rerender();
           return;
         }
-        const list = [...s.bindings[a]];
+        const list = [...binds[a]];
         if (code === 'Backspace' || code === 'Delete') {
           list.splice(slot, 1);
         } else if (RESERVED_CODES.has(code)) {
@@ -456,13 +651,13 @@ export class Menu {
         } else {
           // Steal the key from any other action so one key never does two things.
           for (const other of ACTION_ORDER) {
-            if (other !== a) s.bindings[other] = s.bindings[other].filter((c) => c !== code);
+            if (other !== a) binds[other] = binds[other].filter((c) => c !== code);
           }
           const dup = list.indexOf(code);
           if (dup >= 0) list.splice(dup, 1);
           list[Math.min(slot, list.length)] = code;
         }
-        s.bindings[a] = list.filter(Boolean).slice(0, 2);
+        binds[a] = list.filter(Boolean).slice(0, 2);
         change();
         rerender();
       };
@@ -478,7 +673,7 @@ export class Menu {
         'div',
         { class: 'stack' },
         this.btn('Resume', () => this.cb.resume(), 'primary', this.onlineMode ? 'The match keeps running while this menu is open' : undefined),
-        this.onlineMode ? null : this.btn('Restart', () => this.cb.restart()),
+        this.onlineMode || this.ladderMode ? null : this.btn('Restart', () => this.cb.restart()),
         this.btn('Controls', () => {
           this.returnTo = 'pause';
           this.show('controls');
@@ -487,9 +682,37 @@ export class Menu {
           this.returnTo = 'pause';
           this.show('settings');
         }),
-        this.onlineMode ? this.btn('Leave Room', () => this.cb.online.leave(), 'back') : this.btn('Quit to Menu', () => this.cb.quitToMenu(), 'back'),
+        this.onlineMode ? this.btn('Leave Room', () => this.cb.online.leave(), 'back') : this.ladderMode ? this.forfeitButton() : this.btn('Quit to Menu', () => this.cb.quitToMenu(), 'back'),
       ),
     );
+  }
+
+  /** Ladder: leaving counts as a loss, so the first press only asks. */
+  private forfeitButton(): HTMLElement {
+    const st = this.cb.ladder.state();
+    const cost = LOSS_BY_TIER[Math.min(LOSS_BY_TIER.length - 1, ladderRank(st.pending?.points ?? st.points).tierIndex)]! + FORFEIT_EXTRA;
+    let armed = false;
+    const b = this.btn('Forfeit Match', () => {
+      if (!armed) {
+        armed = true;
+        b.querySelector('.label')!.textContent = 'Tap again to forfeit';
+        const sub = b.querySelector('.sub');
+        if (sub) sub.textContent = `Counts as a loss: −${cost} RP`;
+        return;
+      }
+      this.cb.quitToMenu();
+    }, 'back', `Leaving counts as a loss (−${cost} RP)`);
+    return b;
+  }
+
+  /** In a Bot Ladder match (pause offers a forfeit). */
+  setLadderMode(on: boolean): void {
+    this.ladderMode = on;
+  }
+
+  /** Show a ladder result on the next results screen (null: not a ladder match). */
+  setLadderResult(r: LadderResult | null): void {
+    this.ladderResult = r;
   }
 
   // -------------------------------------------------------------------------------------
@@ -767,11 +990,41 @@ export class Menu {
       w.match.overtime ? h('p', { class: 'note' }, winner === -1 ? 'No goal in golden-goal overtime' : 'Decided by golden goal') : null,
       table,
       this.resultsRanked ? this.rankPanel() : null,
-      this.resultsRanked
+      this.ladderResult ? this.ladderPanel(this.ladderResult) : null,
+      this.ladderResult
+        ? h(
+            'div',
+            { class: 'row' },
+            this.btn('Main Menu', () => this.cb.quitToMenu(), 'back'),
+            this.btn('Ladder', () => this.show('ladder')),
+            this.btn('Next Match', () => this.cb.ladder.play(this.cb.ladder.state().teamSize), 'primary'),
+          )
+        : this.resultsRanked
         ? h('div', { class: 'row' }, this.btn('Back to Ranked', () => this.cb.online.leave(), 'primary'))
         : this.onlineMode
         ? h('div', { class: 'row' }, this.btn('Leave Room', () => this.cb.online.leave(), 'back'), this.btn('Back to Lobby', () => this.cb.online.toLobby(), 'primary'))
         : h('div', { class: 'row' }, this.btn('Main Menu', () => this.cb.quitToMenu(), 'back'), this.btn('Rematch', () => this.cb.restart(), 'primary')),
+    );
+  }
+
+  private ladderPanel(r: LadderResult): HTMLElement {
+    const sign = r.delta > 0 ? '+' : r.delta < 0 ? '−' : '±';
+    const color = r.after.tier.color;
+    const parts = r.parts.map((p) => `${p.label} ${p.value > 0 ? '+' : '−'}${Math.abs(p.value)}`).join(' · ');
+    const capped = r.delta !== r.parts.reduce((a, b) => a + b.value, 0) ? ' (held at the division floor)' : '';
+    const headline = r.promoted ? `Promoted to ${r.after.label}!` : r.demoted ? `Dropped to ${r.after.label}` : r.after.label;
+    const bar = h('div', { class: 'rk-bar' }, h('div', { class: 'fill', style: `width:${Math.round(r.after.progress * 100)}%;background:${color}` }));
+    return h(
+      'div',
+      { class: `rank-panel ladder-panel${r.promoted ? ' promoted' : ''}`, style: `--rc:${color}` },
+      h('span', { class: `delta ${r.delta > 0 ? 'up' : r.delta < 0 ? 'down' : ''}` }, `${sign}${Math.abs(r.delta)}`),
+      h(
+        'div',
+        { class: 'info' },
+        h('div', { class: 'rk-big', style: `color:${color}` }, headline),
+        bar,
+        h('div', { class: 'note' }, `${parts}${capped} · ${r.after.legend ? `${r.after.rp} Legend points` : `${r.after.rp} / 100 RP`}`),
+      ),
     );
   }
 

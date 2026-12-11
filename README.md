@@ -8,7 +8,7 @@ Kicks, touches, bounces and the crowd murmur are public-domain (CC0) recordings 
 through [Openverse](https://openverse.org); every other sound is synthesized. See
 [Art and audio](#art-and-audio).
 
-> **Status:** playable and tested against AI (Quick Match, Bot Match 1v1–5v5, Free Play, Keeper Practice) and
+> **Status:** playable and tested against AI (Quick Match, Bot Match 1v1–5v5, Bot Ladder, Free Play, Keeper Practice) and
 > **online** (quick match or private rooms with a code, 1v1–5v5, bots fill empty seats). Online
 > play needs the included Node server running somewhere (see [Multiplayer](#multiplayer)).
 > Special abilities, customization and replays are **not built yet**. The
@@ -52,10 +52,18 @@ npm run server
 
 ## Controls
 
-There are two control styles, switchable in **Settings → Controls**. Every key can be rebound
-there, and **H** in game shows the current keys.
+**Settings → Controls → Control style** has three choices:
+- **Legacy**: the mouse-and-keyboard controls in the tables below (Simple or Advanced keys).
+- **Touch & touchpad**: on-screen buttons for a touch screen, plus a keyboard layout that needs
+  no mouse, for touch laptops and tablets such as the Surface Pro. See
+  [Touch & touchpad](#touch--touchpad).
+- **Auto** (the default): Touch & touchpad on any device with a touch screen, Legacy everywhere
+  else.
 
-**Simple (default)** uses eight buttons. The game picks the right action for the situation:
+In Touch & touchpad, the same tab has a **Revert to legacy controls** button. Every key can
+be rebound there; the two styles keep separate bindings. **H** in game shows the current keys.
+
+**Simple (default legacy keys)** uses eight buttons. The game picks the right action for the situation:
 
 | Action | Keyboard / mouse | Gamepad |
 |---|---|---|
@@ -154,6 +162,66 @@ pivot timing, Surge strength, duration, cost and cooldown, stamina rates) is in 
 overlay with a speed graph, the live locomotion state and a slider for every value; it works
 offline only and is compiled out of production builds. The server runs the same file, so
 redeploy it with the game after changing a value.
+
+### Touch & touchpad
+
+This style is for touch-screen laptops and tablets such as the Surface Pro, with or without the
+keyboard cover. Gamepads work in every style.
+
+**Touch screen.** The on-screen controls appear when you touch the screen and hide again once
+you use the mouse or keyboard:
+- **Left half:** touch anywhere and drag to move. Push to the edge of the ring to sprint.
+- **Right half:** drag to turn the camera and aim.
+- **SHOOT:** hold to charge, release to strike. Drag the button to aim while you charge.
+  Without the ball it volleys, heads or tackles.
+- **PASS:** tap to pass, hold with the ball to lob. While a shot is charging it curls the shot
+  (the label reads CURVE).
+- **JUMP / FLICK, SLIDE / RAINBOW / DIVE, SURGE / PUSH, STANCE / CLOSE:** the labels change
+  with the situation, the same way the Simple keys do.
+- **Top left:** pause (II), ball camera (CAM), and in Free Play, BALL and CROSS.
+
+Settings has sliders for touch look speed and button size.
+
+**Keyboard & touchpad.** This layout needs no right-click and no mouse:
+
+| Action | Key |
+|---|---|
+| Move (camera-relative) | W A S D |
+| Camera | Arrow keys, or a two-finger swipe on the touchpad. You can also click the game and move a finger, which captures the pointer like a mouse. |
+| Shoot (hold to charge) · without the ball: tackle | Space, or click |
+| Pass (tap) · lob (hold) · curl the shot (while charging) | E, or right-click |
+| Sprint | Left Shift |
+| Surge · with the ball: push it ahead | Q |
+| Jump · with the ball: flick | F |
+| Slide · with the ball: rainbow · as keeper: dive | C |
+| Stance (hold) · with the ball: close control | X |
+| Ball camera | V |
+| Pause | Esc |
+
+By default a two-finger swipe turns the camera the way your fingers move, the same as dragging
+on the touch screen. Browsers can't see the touchpad's scroll-direction setting, so if it turns
+the wrong way, turn on **Reverse two-finger swipe** in Settings → Controls. Ctrl is left unbound
+on purpose, because Ctrl+W closes the browser tab.
+
+## Bot Ladder
+
+**Bot Ladder** on the main menu is a ranked climb against bots that works offline. It uses the
+same tiers as online Ranked, from Bronze III to Legend, but keeps its own rank.
+
+- Each division is 100 RP. A win is worth +30, plus 5 for each goal of margin past the first
+  (up to +10), plus 5 from the third win in a row onward. A draw is +5. A loss costs 12 RP in
+  Bronze, rising to 25 in Champion and Legend.
+- A loss empties your current division first. Only a loss at 0 RP drops you a division.
+  Legend has no ceiling.
+- The bots get smarter with every division. Reactions, aim, keeper reflexes, shooting range
+  and tackling scale smoothly from below Rookie at Bronze III to above Elite at Legend.
+- Matches are 1v1, 2v2 or 3v3 (your teammates are bots too) and last 3 minutes. A draw goes
+  to golden goal for up to 2 minutes, then stays a draw.
+- Leaving early counts as a loss plus 5 RP. The pause menu shows the cost and needs a second
+  tap to confirm. A match left unfinished by closing or reloading the tab counts as a forfeit
+  the next time the game opens.
+- Progress is saved in this browser only (localStorage), so clearing site data or switching
+  browsers starts over. The ladder screen has a **Reset ladder** button.
 
 ## Architecture
 
@@ -285,7 +353,7 @@ changes, and the crowd recording is turned into a seamless loop at runtime. The 
 
 ## Testing
 
-- `npm test` runs 92 tests. 59 are simulation tests covering ball physics (bounce decay, rolling
+- `npm test` runs 112 tests. 59 are simulation tests covering ball physics (bounce decay, rolling
   distance, walls, posts, crossbar, curve, a fuzz test that the ball never leaves the arena),
   movement (acceleration curves, braking steps, cut classes, arcs, the sprint reversal pivot,
   no diagonal bonus, Surge, low stamina weakening but never disabling), possession
@@ -298,6 +366,12 @@ changes, and the crowd recording is turned into a seamless loop at runtime. The 
   complete bot-vs-bot matches (1v1, 2v2, 5v5, and 3v3 at all three difficulties)
   checked for stuck balls, escapes, NaNs and bots that never shoot or pass. The rest cover:
   - the Simple control mapping;
+  - the Bot Ladder: RP maths, the demotion rule, forfeits, a broken or tampered save, bot
+    skill scaling smoothly from below Rookie to above Elite, and full ladder matches at
+    both ends;
+  - touch controls: the joystick dead zone and direction, context labels, buttons that never
+    overlap, the touchpad key layout (no duplicates, no Ctrl), auto-detection, and separate
+    bindings per style;
   - Keeper Practice (an idle keeper concedes most shots; a keeper who dives saves clearly more);
   - the network codec (exact round trips, hostile input repair);
   - prediction (within 1 cm of the server when other inputs are known);
@@ -317,6 +391,9 @@ changes, and the crowd recording is turned into a seamless loop at runtime. The 
   4. A 1v1 bot match from kickoff to the results screen, then a rematch.
   5. Switching graphics quality, which rebuilds the arena.
   6. Rebinding a key, and resetting the bindings.
+  7. A Bot Ladder win that earns RP, then a two-tap forfeit that costs RP, both saved.
+  8. A browser with a touch screen: the on-screen controls appear, the joystick moves the
+     player, the on-screen pause works, and Revert to legacy controls is saved.
 
   The test fails on any uncaught page error. It starts its own Vite server, or set `E2E_URL`
   to test a running build.

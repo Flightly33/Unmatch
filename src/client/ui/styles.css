@@ -258,6 +258,10 @@ body {
   margin-top: 22px;
   justify-content: flex-end;
 }
+.row.start {
+  justify-content: flex-start;
+  margin: 10px 0 4px;
+}
 .foot {
   margin-top: 26px;
   font-size: 12px;
@@ -1377,4 +1381,220 @@ input.text.code {
 .ranked-body a {
   color: var(--accent);
   font-weight: 700;
+}
+
+/* ------------------------------------------------------------------ Bot Ladder */
+.panel.ladder {
+  width: min(560px, 94vw);
+}
+.panel.ladder .rank-card {
+  margin-bottom: 4px;
+}
+.ladder-recent {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ladder-recent .lr {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 14px;
+}
+.ladder-recent .lr b {
+  width: 22px;
+  text-align: center;
+  font-weight: 900;
+}
+.ladder-recent .lr.win b {
+  color: var(--accent2);
+}
+.ladder-recent .lr.loss b,
+.ladder-recent .lr.forfeit b {
+  color: #ff6b7a;
+}
+.ladder-recent .lr .d {
+  margin-left: auto;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.btn.small {
+  padding: 8px 12px;
+  font-size: 13px;
+  min-width: 0;
+  margin-right: auto;
+  align-self: center;
+  justify-content: center;
+}
+.ladder-panel .info {
+  flex: 1;
+  min-width: 0;
+}
+.ladder-panel.promoted {
+  outline: 2px solid var(--rc);
+  box-shadow: 0 0 24px color-mix(in srgb, var(--rc) 45%, transparent);
+}
+
+/* ------------------------------------------------------------------ Touch controls */
+.touch-ui {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  --ts: 1;
+}
+.touch-ui .t-ghost,
+.touch-ui .t-base {
+  position: absolute;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.28);
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.02) 70%);
+  pointer-events: none;
+}
+.touch-ui .t-ghost {
+  opacity: 0.55;
+}
+.touch-ui .t-ghost::after {
+  content: 'MOVE';
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: rgba(255, 255, 255, 0.45);
+  font-size: calc(12px * var(--ts));
+  font-weight: 800;
+  letter-spacing: 0.14em;
+}
+.touch-ui .t-base {
+  left: 0;
+  top: 0;
+}
+.touch-ui .t-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  border-radius: 50%;
+  background: rgba(238, 243, 255, 0.85);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+}
+.touch-ui .t-base.sprint {
+  border-color: var(--accent2);
+  box-shadow: 0 0 18px rgba(182, 255, 59, 0.45);
+}
+.touch-ui .t-base.sprint .t-knob {
+  background: var(--accent2);
+}
+.touch-ui .t-btn {
+  position: absolute;
+  border-radius: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: rgba(10, 18, 40, 0.55);
+  border: 2px solid rgba(140, 180, 255, 0.45);
+  color: var(--text);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  transition: transform 60ms, background 60ms;
+}
+.touch-ui .t-btn.on {
+  transform: scale(0.92);
+  background: rgba(77, 225, 255, 0.45);
+  border-color: var(--accent);
+}
+.touch-ui .t-btn[data-act='shoot'] {
+  background: rgba(255, 140, 60, 0.42);
+  border-color: rgba(255, 184, 77, 0.8);
+}
+.touch-ui .t-btn[data-act='shoot'].on {
+  background: rgba(255, 120, 40, 0.75);
+}
+.touch-ui .t-label {
+  font-size: calc(13px * var(--ts));
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  pointer-events: none;
+}
+.touch-ui .t-btn[data-act='shoot'] .t-label {
+  font-size: calc(16px * var(--ts));
+}
+.touch-ui .t-sub {
+  font-size: calc(9px * var(--ts));
+  color: rgba(238, 243, 255, 0.7);
+  letter-spacing: 0.05em;
+  pointer-events: none;
+}
+.touch-ui .t-sub:empty {
+  display: none;
+}
+.touch-ui .t-top {
+  position: absolute;
+  top: max(12px, env(safe-area-inset-top));
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  background: rgba(10, 18, 40, 0.6);
+  border: 1px solid rgba(140, 180, 255, 0.4);
+  color: var(--text);
+  font-weight: 900;
+  font-size: 15px;
+}
+.touch-ui .t-pause {
+  left: max(12px, env(safe-area-inset-left));
+}
+.touch-ui .t-cam {
+  left: calc(max(12px, env(safe-area-inset-left)) + 56px);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+}
+#hud.touch .card {
+  top: 68px;
+  bottom: auto;
+  left: 12px;
+  transform: scale(0.82);
+  transform-origin: top left;
+}
+#hud.touch .hints,
+#hud.touch .help-overlay {
+  display: none;
+}
+#hud.touch .camtag {
+  bottom: auto;
+  top: 20px;
+  right: auto;
+  left: 128px;
+}
+#game {
+  touch-action: none;
+}
+.touch-ui .t-label.long {
+  font-size: calc(10.5px * var(--ts));
+  letter-spacing: 0.02em;
+}
+.touch-ui .t-tool {
+  width: auto;
+  padding: 0 12px;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+}
+.touch-ui .t-ball {
+  left: calc(max(12px, env(safe-area-inset-left)) + 112px);
+}
+.touch-ui .t-cross {
+  left: calc(max(12px, env(safe-area-inset-left)) + 186px);
+}
+.practice .tc,
+#hud.touch .practice .kb {
+  display: none;
+}
+#hud.touch .practice .tc {
+  display: inline;
 }

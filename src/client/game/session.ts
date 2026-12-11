@@ -15,6 +15,7 @@ import {
   type World,
 } from '../../sim';
 import { AIController } from '../../sim/ai/controller';
+import { skillParams } from '../../sim/ai/difficulty';
 import { placeBall } from '../../sim/ball';
 import { solveLaunch } from '../../sim/solve';
 import { BRAND } from '../branding';
@@ -32,6 +33,8 @@ export interface SessionOptions {
   keeperDrill?: boolean;
   /** Attract mode: bots only, nobody controlled. */
   spectate?: boolean;
+  /** Bot Ladder match: bot strength from the ladder skill (0..1), golden goal capped. */
+  ladder?: { skill: number; overtimeLimit: number };
   seed?: number;
   playerName: string;
 }
@@ -104,11 +107,13 @@ export class GameSession implements PlaySession {
         difficulty: opts.difficulty,
         seed,
         goldenGoal: true,
+        ...(opts.ladder ? { overtimeLimit: opts.ladder.overtimeLimit } : {}),
       },
       roster,
     );
     this.humanId = opts.spectate ? -1 : 0;
     this.ai = new AIController(opts.difficulty, seed ^ 0x5bd1e995);
+    if (opts.ladder) this.ai.setParams(skillParams(opts.ladder.skill));
     if (opts.mode === 'freeplay' && opts.freeplayKeeper) this.ai.perception.forcedKeeper[1] = 1;
     if (opts.mode === 'freeplay' && opts.keeperDrill) {
       this.drill = new KeeperDrill(0, 1);

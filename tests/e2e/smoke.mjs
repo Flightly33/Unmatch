@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // End-to-end smoke test: boots the real game in headless Chromium and drives it through
 // the UI the way a player would (menus, recorded sounds loading, free play goal, full match
-// to the results screen, rematch, pause, settings, key rebinding). Fails on any uncaught
-// page error.
+// to the results screen, rematch, pause, settings, key rebinding, a Bot Ladder win and
+// forfeit, and the touch-screen controls). Fails on any uncaught page error.
 //
 //   npm run test:e2e                         starts its own Vite dev server on a free port
 //   E2E_URL=http://localhost:4173 npm run test:e2e   tests a running server (e.g. vite preview)
@@ -277,6 +277,81 @@ async function main() {
       assert(st.controlScheme === 'simple', 'simple scheme not restored');
       await menuButton(page, 'Back').click();
       await waitFor(page, (s) => s.menu === 'main', 'main menu');
+    });
+
+    await step('bot ladder: a win earns RP, a forfeit costs RP, both saved in the browser', async () => {
+      const ladder = () => page.evaluate(() => JSON.parse(localStorage.getItem('unmatch.ladder.v1') || 'null'));
+      await menuButton(page, 'Bot Ladder').click();
+      await waitFor(page, (s) => s.menu === 'ladder', 'ladder screen');
+      assert(/Bronze III/.test(await page.locator('#menu').innerText()), 'a fresh ladder should start at Bronze III');
+      await menuButton(page, '1v1').click();
+      await menuButton(page, 'Play Ladder Match').click();
+      await waitFor(page, (s) => s.appState === 'playing' && s.players === 2, 'ladder match');
+      const opts = await page.evaluate(() => window.__unmatch.app.session.opts.ladder);
+      assert(opts && opts.skill === 0, `ladder match should use Bronze III bots: ${JSON.stringify(opts)}`);
+      assert((await ladder())?.pending, 'match start should be recorded so quitting can count as a forfeit');
+      await page.evaluate(() => (window.__unmatch.app.testInput = () => {}));
+      await waitFor(page, (s) => s.phase === 'playing', 'play after kickoff', 15000);
+      await page.evaluate(() => {
+        const a = window.__unmatch.app;
+        const w = a.session.world;
+        const t = w.players[a.session.humanId].team;
+        w.match.clock = Math.min(w.match.clock, 1.5);
+        w.match.score[t] = w.match.score[1 - t] + 2;
+      });
+      await waitFor(page, (s) => s.appState === 'results' && s.menu === 'results', 'results screen', 30000);
+      const won = await ladder();
+      assert(won.wins === 1 && won.points >= 30 && !won.pending, `win not recorded: ${JSON.stringify(won)}`);
+      assert((await page.locator('#menu .ladder-panel').innerText()).includes(`+${won.points}`), 'results should show the RP gained');
+      await menuButton(page, 'Next Match').click();
+      await waitFor(page, (s) => s.appState === 'playing', 'next ladder match');
+      await page.keyboard.press('Escape');
+      await waitFor(page, (s) => s.appState === 'paused', 'paused');
+      assert((await menuButton(page, 'Restart').count()) === 0, 'a ladder match must not offer Restart');
+      await menuButton(page, 'Forfeit Match').click();
+      assert((await ladder()).losses === 0, 'the first tap on Forfeit must only ask');
+      await menuButton(page, 'Tap again to forfeit').click();
+      await waitFor(page, (s) => s.menu === 'main', 'main menu');
+      const lost = await ladder();
+      assert(lost.losses === 1 && lost.points === won.points - 17 && !lost.pending, `forfeit not charged: ${JSON.stringify(lost)}`);
+      await page.evaluate(() => (window.__unmatch.app.testInput = null));
+    });
+
+    await step('touch screen: auto picks the on-screen controls, the joystick moves, Legacy turns them off', async () => {
+      const ctx = await browser.newContext({ viewport: { width: 1100, height: 660 }, hasTouch: true });
+      const tp = await ctx.newPage();
+      tp.on('pageerror', (e) => pageErrors.push(`touch page: ${e.message}`));
+      try {
+        await tp.goto(url, { waitUntil: 'load' });
+        await tp.waitForFunction(() => !!window.__unmatch, null, { timeout: 30000 });
+        await waitFor(tp, (s) => s.appState === 'menu' && s.menu === 'main', 'main menu (touch)');
+        assert((await tp.evaluate(() => window.__unmatch.app.controlStyle)) === 'touch', 'a touch screen should get the touch controls');
+        await menuButton(tp, 'Free Play').tap();
+        await menuButton(tp, 'Start').tap();
+        await waitFor(tp, (s) => s.appState === 'playing', 'free play (touch)');
+        await tp.waitForTimeout(400);
+        assert(await tp.locator('.touch-ui').isVisible(), 'on-screen controls are not showing');
+        assert(!(await tp.locator('.click-to-play').isVisible()), 'touch play must not ask for a mouse click');
+        const z0 = await tp.evaluate(() => window.__unmatch.app.session.world.players[window.__unmatch.app.session.humanId].pos.z);
+        const cdp = await ctx.newCDPSession(tp);
+        const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y]) => ({ x, y, id: 1, radiusX: 6, radiusY: 6, force: 1 })) });
+        await touch('touchStart', [[180, 480]]);
+        for (let i = 1; i <= 6; i++) await touch('touchMove', [[180, 480 - i * 12]]);
+        await tp.waitForTimeout(800);
+        await touch('touchEnd', []);
+        const z1 = await tp.evaluate(() => window.__unmatch.app.session.world.players[window.__unmatch.app.session.humanId].pos.z);
+        assert(Math.abs(z1 - z0) > 2, `joystick did not move the player (${z0.toFixed(2)} -> ${z1.toFixed(2)})`);
+        await tp.locator('.touch-ui .t-pause').tap();
+        await waitFor(tp, (s) => s.appState === 'paused', 'paused by the on-screen button');
+        await menuButton(tp, 'Settings').tap();
+        await tp.locator('#menu .tabs button:has-text("Controls")').tap();
+        await menuButton(tp, 'Revert to legacy controls').tap();
+        const saved = await tp.evaluate(() => JSON.parse(localStorage.getItem('unmatch.settings.v1') || '{}').controlStyle);
+        assert(saved === 'legacy', `legacy choice not saved (${saved})`);
+        assert((await tp.evaluate(() => window.__unmatch.app.input.scheme)) === 'simple', 'legacy should bring back the classic keys');
+      } finally {
+        await ctx.close();
+      }
     });
 
     await step('no uncaught page errors', async () => {

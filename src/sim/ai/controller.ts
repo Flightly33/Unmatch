@@ -70,6 +70,11 @@ export class AIController {
     this.params = DIFFICULTY[d];
   }
 
+  /** Custom strength (the Bot Ladder's interpolated levels, see `skillParams`). */
+  setParams(p: DifficultyParams): void {
+    this.params = p;
+  }
+
   /** Fill `inputs[id]` for every bot in the world. */
   update(w: World, inputs: PlayerInput[]): void {
     this.perception.update(w);
